@@ -8,7 +8,7 @@ html, body { height: 100%; }
 body {
   margin: 0; background: radial-gradient(1400px 700px at 50% -300px, #14212e 0%, var(--bg) 60%); color: var(--text);
   font: 18px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  display: grid; grid-template-rows: auto 1fr auto auto; overflow: hidden; user-select: none; -webkit-user-select: none;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; overflow: hidden; user-select: none; -webkit-user-select: none;
 }
 .muted { color: var(--muted); }
 small { font-size: .75em; font-weight: 400; }
@@ -171,6 +171,9 @@ small { font-size: .75em; font-weight: 400; }
 .player audio { width: 100%; }
 .player audio[hidden] { display: none; }
 body.video-open .grid, body.video-open .room, body.room-open .grid { display: none; }
+/* Con video: el reproductor ocupa todo el espacio libre de la pantalla */
+body.video-open .player { grid-row: 2 / 4; display: flex; flex-direction: column; min-height: 0; }
+body.video-open .player-video { flex: 1; min-height: 0; max-width: none; max-height: none; aspect-ratio: auto; }
 
 /* ---------- Barra de Jarvis ---------- */
 .bar { grid-row: 4; display: flex; align-items: center; gap: 16px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: rgba(11,15,20,.9); }
@@ -230,4 +233,7 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 @media (max-width: 600px) {
   .grid { grid-template-columns: 1fr; }
   .col-1 { flex-direction: column; }
+}
+@media (orientation: portrait) {
+  body.video-open .player-video { flex: none; aspect-ratio: 16 / 9; }
 }
