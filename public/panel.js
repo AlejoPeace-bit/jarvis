@@ -18,6 +18,8 @@
     set voiceOn(v) { localStorage.setItem("panel_voice", v ? "1" : "0"); },
     get wakeOn() { return localStorage.getItem("panel_wake") !== "0"; },
     set wakeOn(v) { localStorage.setItem("panel_wake", v ? "1" : "0"); },
+    get convOn() { return localStorage.getItem("panel_conv") !== "0"; },
+    set convOn(v) { localStorage.setItem("panel_conv", v ? "1" : "0"); },
     get rate() { return Number(localStorage.getItem("panel_rate") || 1); },
     set rate(v) { localStorage.setItem("panel_rate", String(v)); },
   };
@@ -613,10 +615,12 @@
       const after = () => {
         if (media) applyMedia(media);
         else if (pausedForListening) { pausedForListening = false; player.resume(); }
-        afterTurn();
+        // Conversación continua: tras responder vuelve a escuchar, salvo que haya puesto un video o un podcast
+        afterTurn(!(media && ["youtube", "audio"].includes(media.tipo)));
       };
       if (media) pausedForListening = false;
-      if (store.voiceOn) speak(data.reply, after); else after();
+      busy = false; // ya respondió: puede volver a escuchar
+      if (store.voiceOn) speak(data.reply, after); else { setState("", "Listo"); after(); }
     } catch (err) {
       showTranscript(text, "⚠ " + err.message);
       setState("error", "Error");
@@ -625,7 +629,17 @@
       busy = false;
     }
   }
-  function afterTurn() { if (!listening) setState("", wakeActive ? `Di “${assistantName}” o toca el orbe` : "Toca el orbe para hablar"); wakeResume(); }
+  // cont = true: Jarvis acaba de responder y puede seguir la conversación sin que toquen el orbe.
+  // Si en unos segundos nadie habla, vuelve al reposo en silencio.
+  let followUp = false, endConv = false;
+  function afterTurn(cont) {
+    const seguir = cont && store.convOn && !endConv && !DEMO && canRecord && serverVoice && $("alarm").hidden && !player.isPlaying() && !pausedForListening;
+    endConv = false;
+    if (seguir) { startListening({ followUp: true }); return; }
+    followUp = false;
+    if (!listening) setState("", wakeActive ? `Di “${assistantName}” o toca el orbe` : "Toca el orbe para hablar");
+    wakeResume();
+  }
 
   // ---------- Voz de respuesta ----------
   const synth = window.speechSynthesis;
@@ -666,8 +680,9 @@
   const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
   const pickMime = () => ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((m) => window.MediaRecorder.isTypeSupported?.(m)) || "";
 
-  async function startListening() {
+  async function startListening(opts = {}) {
     if (listening || busy) return;
+    followUp = Boolean(opts.followUp);
     if (DEMO) { setState("", "En la demostración Jarvis no escucha. Abre el panel sin “?demo” para hablarle"); return; }
     if (!canRecord) { setState("error", "Este navegador no deja usar el micrófono"); return; }
     if (!serverVoice) { setState("error", "Falta la voz del servidor (GROQ_API_KEY)"); return; }
@@ -687,7 +702,7 @@
     recorder.start(250);
     listening = true;
     $("btnMic").setAttribute("aria-pressed", "true");
-    setState("listening", "Te escucho…");
+    setState("listening", followUp ? "Te sigo escuchando…" : "Te escucho…");
     startVad();
   }
   function startVad() {
@@ -722,7 +737,7 @@
         else voiceMs = Math.max(0, voiceMs - 25);
         // Pausa para terminar: 1,8 s (da tiempo de pensar a mitad de frase)
         if (heardVoice && now - lastVoice > 1800) return stopRecording();
-        if (!heardVoice && now - started > 7000) { discardRecording = true; return stopRecording(); }
+        if (!heardVoice && now - started > (followUp ? 6000 : 7000)) { discardRecording = true; return stopRecording(); }
       } else if (now - started > 10000) {
         return stopRecording(); // sin medidor de volumen: corta a los 10 s
       }
@@ -738,14 +753,16 @@
     $("btnMic").setAttribute("aria-pressed", "false");
     const type = recorder?.mimeType || chunks[0]?.type || "audio/webm";
     const blob = new Blob(chunks, { type }); chunks = [];
-    if (discardRecording || blob.size < 1500) { setState("", "No te escuché"); if (pausedForListening) { pausedForListening = false; player.resume(); } afterTurn(); return; }
+    if (discardRecording || blob.size < 1500) { if (!followUp) setState("", "No te escuché"); if (pausedForListening) { pausedForListening = false; player.resume(); } afterTurn(); return; }
     setState("thinking", "Transcribiendo…");
     try {
       const res = await fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": type.split(";")[0], Authorization: "Bearer " + store.key }, body: blob });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
       const text = (data.text || "").trim().replace(/^(oye |hey |ok )?jarvis[,.!]?\s*/i, "");
-      if (!text) { setState("", "No te escuché"); if (pausedForListening) { pausedForListening = false; player.resume(); } afterTurn(); return; }
+      if (!text) { if (!followUp) setState("", "No te escuché"); if (pausedForListening) { pausedForListening = false; player.resume(); } afterTurn(); return; }
+      // Despedidas cortas cierran la conversación: Jarvis responde y no sigue escuchando
+      if (text.split(/\s+/).length <= 6 && /(^|\b)(gracias|eso es todo|nada m[aá]s|hasta luego|chao|adi[oó]s|buenas noches)\b/i.test(text)) endConv = true;
       send(text);
     } catch (err) {
       setState("error", "No pude transcribir: " + err.message);
@@ -868,7 +885,7 @@
 
   // ---------- Ajustes ----------
   $("btnSettings").addEventListener("click", () => {
-    $("setKey").value = store.key; $("setWake").checked = store.wakeOn; $("setVoice").checked = store.voiceOn;
+    $("setKey").value = store.key; $("setWake").checked = store.wakeOn; $("setConv").checked = store.convOn; $("setVoice").checked = store.voiceOn;
     $("setRate").value = store.rate; $("rateLabel").textContent = store.rate.toFixed(2);
     api("/api/health").then((h) => {
       $("photoRow").hidden = h.rol !== "admin" || !espacios.length;
@@ -880,7 +897,7 @@
   });
   $("setRate").addEventListener("input", (e) => ($("rateLabel").textContent = Number(e.target.value).toFixed(2)));
   $("btnSaveSettings").addEventListener("click", () => {
-    store.key = $("setKey").value.trim(); store.wakeOn = $("setWake").checked; store.voiceOn = $("setVoice").checked; store.rate = Number($("setRate").value);
+    store.key = $("setKey").value.trim(); store.wakeOn = $("setWake").checked; store.convOn = $("setConv").checked; store.voiceOn = $("setVoice").checked; store.rate = Number($("setRate").value);
     if (!store.wakeOn && wakeActive) location.reload();
     refresh();
   });
