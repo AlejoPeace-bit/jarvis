@@ -49,7 +49,7 @@ export function buildToolset(role = "admin") {
       const tool = byName.get(name);
       if (!tool) return { content: `ERROR: herramienta desconocida '${name}'.`, isError: true };
       try {
-        const out = await tool.execute(input || {});
+        const out = await tool.execute(input || {}, { role });
         // Las herramientas con efecto en la app devuelven { texto, media }: el texto va a Claude y media a la app
         if (out && typeof out === "object" && out.media) {
           return { content: String(out.texto ?? ""), isError: false, media: out.media };

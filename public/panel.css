@@ -8,13 +8,13 @@ html, body { height: 100%; }
 body {
   margin: 0; background: radial-gradient(1400px 700px at 50% -300px, #14212e 0%, var(--bg) 60%); color: var(--text);
   font: 18px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  display: grid; grid-template-rows: 1fr auto auto; overflow: hidden; user-select: none; -webkit-user-select: none;
+  display: grid; grid-template-rows: auto 1fr auto auto; overflow: hidden; user-select: none; -webkit-user-select: none;
 }
 .muted { color: var(--muted); }
 small { font-size: .75em; font-weight: 400; }
 
 /* ---------- Rejilla ---------- */
-.grid { display: grid; grid-template-columns: 1.1fr 1.2fr 1fr; gap: 16px; padding: 16px; min-height: 0; }
+.grid { grid-row: 2; display: grid; grid-template-columns: 1.1fr 1.2fr 1fr; gap: 16px; padding: 16px; min-height: 0; }
 .col { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; min-height: 0; }
 .card-title { font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -88,6 +88,74 @@ small { font-size: .75em; font-weight: 400; }
 .dev.on { border-color: var(--accent-2); background: rgba(79,209,255,.08); }
 .dev.on .d-icon { filter: drop-shadow(0 0 8px rgba(79,209,255,.8)); }
 .dev small { color: var(--muted); }
+.home .devices { grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 8px; }
+.home .dev { font-size: 15px; font-weight: 500; padding: 10px 12px; gap: 2px; }
+.agenda { min-height: 150px; }
+.shopping { min-height: 200px; }
+
+/* ---------- Pestañas de espacios ---------- */
+.rooms-nav { grid-row: 1; display: flex; gap: 8px; padding: 12px 16px 0; overflow-x: auto; scrollbar-width: none; }
+.rooms-nav[hidden] { display: none; }
+.rooms-nav::-webkit-scrollbar { display: none; }
+.tab { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 20px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 17px; cursor: pointer; white-space: nowrap; }
+.tab svg { width: 20px; height: 20px; }
+.tab.active { background: var(--text); color: #0b0f14; border-color: var(--text); font-weight: 600; }
+
+/* ---------- Vista de un espacio ---------- */
+.room { grid-row: 2; position: relative; min-height: 0; overflow: hidden; margin: 12px 16px 16px; border-radius: 28px; isolation: isolate; }
+.room[hidden] { display: none; }
+.room-bg { position: absolute; inset: 0; z-index: -1; background-size: cover; background-position: center; }
+.room-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8,11,15,.55) 0%, rgba(8,11,15,.12) 34%, rgba(8,11,15,.5) 100%); }
+.room-bg.g0 { background-image: radial-gradient(900px 500px at 78% 8%, #c98a4b 0%, transparent 62%), linear-gradient(160deg, #3a2a1f, #141a22 70%); }
+.room-bg.g1 { background-image: radial-gradient(900px 500px at 20% 10%, #4a6fa5 0%, transparent 62%), linear-gradient(200deg, #1c2740, #12161d 70%); }
+.room-bg.g2 { background-image: radial-gradient(900px 500px at 80% 12%, #4f9a82 0%, transparent 62%), linear-gradient(160deg, #17332d, #11161b 70%); }
+.room-bg.g3 { background-image: radial-gradient(900px 500px at 22% 8%, #a0668f 0%, transparent 62%), linear-gradient(200deg, #33203a, #13161d 70%); }
+.room-bg.g4 { background-image: radial-gradient(900px 500px at 75% 10%, #8a8f9c 0%, transparent 62%), linear-gradient(160deg, #2a2f3a, #12151a 70%); }
+.room-inner { position: absolute; inset: 0; overflow-y: auto; padding: 26px 28px 28px; display: flex; flex-direction: column; gap: 18px; }
+.room-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.room-head h1 { margin: 0; font-size: clamp(30px, 4vw, 46px); font-weight: 650; letter-spacing: -.01em; color: #fff; text-shadow: 0 2px 18px rgba(0,0,0,.45); }
+.room-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.room-chips span { padding: 6px 14px; border-radius: 999px; font-size: 15px; color: #fff; background: rgba(20,26,34,.5); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.room-off { flex: none; height: 48px; padding: 0 22px; border-radius: 999px; border: none; font-size: 16px; font-weight: 600; color: #fff; cursor: pointer; background: rgba(20,26,34,.55); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.room-off:disabled { opacity: .45; }
+.room-scenes { display: flex; flex-wrap: wrap; gap: 10px; }
+.room-scenes:empty { display: none; }
+.scene { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 18px; border-radius: 14px; border: none; font-size: 16px; color: #fff; cursor: pointer; background: rgba(20,26,34,.55); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: background .2s; }
+.scene svg { width: 18px; height: 18px; }
+.scene.fired { background: var(--accent); color: #04131a; }
+.room-tiles { margin-top: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; align-content: end; }
+.room-empty { color: #fff; opacity: .8; }
+
+.tile { position: relative; min-height: 132px; padding: 14px 16px; border-radius: 22px; border: none; text-align: left; font: inherit; display: flex; flex-direction: column; color: #fff; background: rgba(28,34,43,.58); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); transition: background .18s, color .18s, transform .08s; }
+.tile.tap { cursor: pointer; }
+.tile.tap:active { transform: scale(.97); }
+.tile .t-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: auto; }
+.tile svg { width: 30px; height: 30px; opacity: .75; }
+.tile .t-big { font-size: 26px; font-weight: 600; line-height: 1; }
+.tile .t-name { font-size: 17px; font-weight: 600; line-height: 1.2; margin-top: 10px; }
+.tile .t-state { font-size: 15px; opacity: .7; }
+.tile .t-ctl { display: flex; gap: 8px; margin-top: 8px; }
+.tile .t-ctl:empty { display: none; }
+.mini { flex: 1; height: 38px; min-width: 38px; border-radius: 12px; border: none; font-size: 18px; font-weight: 600; cursor: pointer; color: inherit; background: rgba(127,127,127,.24); }
+.tile.on { background: rgba(255,255,255,.93); color: #11161c; }
+.tile.on svg { opacity: 1; color: #e8930c; }
+.tile.on .mini { background: rgba(17,22,28,.1); }
+.tile.off { opacity: .5; }
+.tile.warn svg { opacity: 1; color: var(--warn); }
+.tile.alert { background: rgba(255,107,107,.9); animation: blinkbg 1s infinite; }
+.tile.cam { grid-column: span 2; padding: 0; overflow: hidden; min-height: 190px; cursor: pointer; }
+.tile.cam img { width: 100%; height: 100%; min-height: 190px; object-fit: cover; display: block; background: #0e141b; }
+.tile.cam img.nocam { opacity: .25; }
+.cam-label { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 15px; background: rgba(10,14,18,.6); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.cam-label svg { width: 18px; height: 18px; opacity: 1; }
+
+.camfull { position: fixed; inset: 0; z-index: 40; background: rgba(5,7,10,.94); display: grid; place-items: center; }
+.camfull[hidden] { display: none; }
+.camfull img { max-width: 96vw; max-height: 88vh; border-radius: 16px; }
+.camfull-name { position: absolute; top: 20px; left: 24px; font-size: 22px; font-weight: 600; }
+
+.settings-form select { height: 42px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 15px; }
+.settings-form input[type="file"] { color: var(--muted); font-size: 14px; margin-top: 8px; }
 
 /* ---------- Reproductor ---------- */
 .player { padding: 10px 16px; border-top: 1px solid var(--line); background: var(--bg-2); }
@@ -102,7 +170,7 @@ small { font-size: .75em; font-weight: 400; }
 .player-video iframe, .player-video > div { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .player audio { width: 100%; }
 .player audio[hidden] { display: none; }
-body.video-open .grid { display: none; }
+body.video-open .grid, body.video-open .room, body.room-open .grid { display: none; }
 
 /* ---------- Barra de Jarvis ---------- */
 .bar { display: flex; align-items: center; gap: 16px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: rgba(11,15,20,.9); }

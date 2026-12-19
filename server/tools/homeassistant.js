@@ -66,33 +66,20 @@ export function homeAssistantTools() {
             servicio: { type: "string", description: "Servicio a llamar (turn_on, turn_off, toggle, set_temperature, set_percentage, lock, unlock, open_cover, close_cover...)" },
             entity_id: { type: "string", description: "Entity id objetivo, ej. light.sala. Varios separados por coma." },
             datos: { type: "object", description: "Parámetros adicionales del servicio (opcional)" },
+            confirmado: { type: "boolean", description: "Solo para abrir una cerradura (lock.unlock / lock.open): true únicamente si el usuario acaba de confirmar de forma explícita que quiere abrir la puerta." },
           },
           required: ["dominio", "servicio", "entity_id"],
         },
       },
-      async execute({ dominio, servicio, entity_id, datos }) {
+      async execute({ dominio, servicio, entity_id, datos, confirmado }, ctx = {}) {
+        if (dominio === "lock" && servicio !== "lock") {
+          if (ctx.role === "panel") return "ERROR: abrir la puerta no está permitido desde el panel de la casa. Se abre con la huella, el código o la app del celular.";
+          if (confirmado !== true) return "ERROR: abrir una cerradura requiere confirmación explícita. Pregunta al usuario si de verdad quiere abrir la puerta y, si dice que sí, repite con confirmado: true.";
+        }
         const ids = entity_id.split(",").map((s) => s.trim()).filter(Boolean);
         await ha("POST", `/services/${dominio}/${servicio}`, { entity_id: ids.length === 1 ? ids[0] : ids, ...(datos || {}) });
         return `Listo: ${dominio}.${servicio} ejecutado sobre ${ids.join(", ")}.`;
       },
     },
   ];
-}
-
-/** Dispositivos accionables para el panel de la casa (luces, enchufes, ventiladores, clima). */
-export async function panelDevices() {
-  const { url, token } = config.homeAssistant;
-  if (!url || !token) return null;
-  const states = await ha("GET", "/states");
-  const ok = new Set(["light", "switch", "fan", "climate", "input_boolean"]);
-  return states
-    .filter((s) => ok.has(s.entity_id.split(".")[0]) && !s.attributes?.hidden)
-    .map((s) => ({
-      entity_id: s.entity_id,
-      nombre: s.attributes?.friendly_name || s.entity_id,
-      estado: s.state,
-      dominio: s.entity_id.split(".")[0],
-      temperatura: s.attributes?.temperature,
-    }))
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
 }

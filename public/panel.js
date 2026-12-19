@@ -36,8 +36,79 @@
     if (bot) transcript.appendChild(document.createTextNode(bot));
   };
 
+  // ---------- Modo demostración (panel.html?demo): datos de ejemplo, no toca nada real ----------
+  const DEMO = new URLSearchParams(location.search).has("demo");
+  const demo = DEMO && (() => {
+    const L = (id, nombre, on) => ({ entity_id: "light." + id, nombre, dominio: "light", estado: on ? "on" : "off" });
+    const data = {
+      ahora: Date.now(), nombre: "Jarvis", voz: false, wake: null, gasto: null,
+      clima: { lugar: "Ciudad", temperatura: 29, sensacion: 33, humedad: 68, viento: 9, codigo: 2, descripcion: "parcialmente nublado", hoy: { max: 33, min: 23, lluvia: 60, descripcion: "chubascos" }, manana: { max: 31, min: 22, lluvia: 80, descripcion: "lluvia" } },
+      agenda: [{ titulo: "Visita de obra", inicio: "08:00", fin: "09:00", lugar: "Bodega" }, { titulo: "Reunión de planos", inicio: "10:30", fin: "11:30" }],
+      lista: [{ id: "1", texto: "Leche", hecho: false }, { id: "2", texto: "Huevos", hecho: true }, { id: "3", texto: "Arroz", hecho: false }],
+      temporizadores: [],
+      espacios: [
+        { id: "sala-cocina", nombre: "Sala - Cocina", foto: null, dispositivos: [
+          { entity_id: "scene.cine", nombre: "Modo cine", dominio: "scene", estado: "" }, { entity_id: "scene.cena", nombre: "Cena", dominio: "scene", estado: "" },
+          L("sala", "Luz sala", true), L("barra", "Lámpara barra", true), L("cocina", "Luz cocina", false), L("balcon", "Luz balcón", false),
+          { entity_id: "switch.videobeam", nombre: "Video beam", dominio: "switch", estado: "off" },
+          { entity_id: "camera.sala", nombre: "Cámara sala", dominio: "camera", estado: "idle" },
+          { entity_id: "binary_sensor.gas", nombre: "Detector de gas", dominio: "binary_sensor", clase: "gas", estado: "off" },
+          { entity_id: "sensor.t_sala", nombre: "Temperatura", dominio: "sensor", clase: "temperature", estado: "27" },
+        ] },
+        { id: "alcoba-principal", nombre: "Alcoba principal", foto: null, dispositivos: [
+          { entity_id: "scene.dormir", nombre: "Dormir", dominio: "scene", estado: "" },
+          L("alcoba", "Luz alcoba", false), L("vestier", "Luz vestier", false), L("bano_ppal", "Luz baño", true),
+          { entity_id: "fan.alcoba", nombre: "Ventilador", dominio: "fan", estado: "on", porcentaje: 66 },
+          { entity_id: "climate.alcoba", nombre: "Aire acondicionado", dominio: "climate", estado: "cool", objetivo: 22, actual: 25, min: 16, max: 30 },
+          { entity_id: "switch.beam_alcoba", nombre: "Video beam", dominio: "switch", estado: "off" },
+        ] },
+        { id: "habitacion-2", nombre: "Habitación 2", foto: null, dispositivos: [
+          L("hab2", "Luz", true), { entity_id: "fan.hab2", nombre: "Ventilador", dominio: "fan", estado: "off", porcentaje: 0 },
+          { entity_id: "switch.tv_hab2", nombre: "Televisor", dominio: "switch", estado: "off" },
+        ] },
+        { id: "habitacion-3", nombre: "Habitación 3", foto: null, dispositivos: [
+          L("hab3", "Luz", false), L("hab3_noche", "Luz de noche", true), { entity_id: "fan.hab3", nombre: "Ventilador", dominio: "fan", estado: "on", porcentaje: 33 },
+          { entity_id: "camera.hab3", nombre: "Cámara", dominio: "camera", estado: "idle" },
+        ] },
+        { id: "entrada", nombre: "Entrada", foto: null, dispositivos: [
+          L("entrada", "Luz entrada", false), L("pasillo", "Luz pasillo", false),
+          { entity_id: "lock.principal", nombre: "Puerta principal", dominio: "lock", estado: "locked" },
+          { entity_id: "binary_sensor.puerta", nombre: "Puerta", dominio: "binary_sensor", clase: "door", estado: "off" },
+        ] },
+      ],
+    };
+    const all = () => data.espacios.flatMap((e) => e.dispositivos);
+    return {
+      api(path, body) {
+        if (path === "/api/panel") return data;
+        if (path === "/api/health") return { rol: "panel", herramientas: ["demostración"] };
+        if (path === "/api/casa") {
+          if (body) for (const d of all()) {
+            if (!body.entity_ids.includes(d.entity_id)) continue;
+            const s = body.servicio, x = body.datos || {};
+            if (s === "turn_off") d.estado = "off";
+            else if (s === "turn_on") { d.estado = d.dominio === "climate" ? "cool" : d.dominio === "scene" ? "" : "on"; if (x.brightness_pct) d.brillo = x.brightness_pct; if (d.dominio === "fan" && !d.porcentaje) d.porcentaje = 66; }
+            else if (s === "set_percentage") d.porcentaje = x.percentage;
+            else if (s === "set_temperature") d.objetivo = x.temperature;
+            else if (s === "lock") d.estado = "locked";
+          }
+          return { espacios: JSON.parse(JSON.stringify(data.espacios)) };
+        }
+        if (path === "/api/lista") return { lista: data.lista };
+        if (path === "/api/temporizador") return { temporizadores: [] };
+        throw new Error("En la demostración Jarvis no responde.");
+      },
+      cam(id) {
+        const t = new Date().toLocaleTimeString("es-CO", { hour12: false });
+        return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#26323f"/><stop offset="1" stop-color="#0e141b"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><text x="320" y="186" fill="#6b7a8c" font-family="system-ui" font-size="22" text-anchor="middle">Imagen de la cámara</text><circle cx="26" cy="26" r="6" fill="#ff6b6b"/><text x="42" y="32" fill="#e6edf3" font-family="system-ui" font-size="16">EN VIVO  ${t}</text></svg>`);
+      },
+    };
+  })();
+  const demoCam = (id) => demo.cam(id);
+
   // ---------- API ----------
   async function api(path, body) {
+    if (DEMO) return demo.api(path, body);
     const res = await fetch(path, {
       method: body ? "POST" : "GET",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + store.key },
@@ -110,26 +181,301 @@
     $("spendCats").innerHTML = Object.entries(g.porCategoria).sort((a, b) => b[1] - a[1]).slice(0, 5)
       .map(([c, v]) => `<span>${c.replace(/</g, "")} ${pesos(v)}</span>`).join("");
   }
-  const DICON = { light: "💡", switch: "🔌", fan: "🌀", climate: "❄️", input_boolean: "🔘" };
-  function renderHome(devs) {
-    const card = $("homeCard");
-    if (!devs || devs.error || !devs.length) { card.hidden = true; return; }
-    card.hidden = false;
-    const box = $("devices"); box.innerHTML = "";
-    for (const d of devs) {
+  // ---------- La casa por espacios ----------
+  const ICONS = {
+    light: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.3 1 2.2h5.2c0-.9.4-1.7 1-2.2A6 6 0 0 0 12 3z"/>',
+    switch: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
+    input_boolean: '<rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="16" cy="12" r="2.2"/>',
+    fan: '<circle cx="12" cy="12" r="1.5"/><path d="M12 10.5c-2-2.6-1.8-6.4.7-7.2 2.7-.9 3.8 3-.7 7.2z"/><path d="M12 10.5c-2-2.6-1.8-6.4.7-7.2 2.7-.9 3.8 3-.7 7.2z" transform="rotate(120 12 12)"/><path d="M12 10.5c-2-2.6-1.8-6.4.7-7.2 2.7-.9 3.8 3-.7 7.2z" transform="rotate(240 12 12)"/>',
+    climate: '<path d="M12 2v20M4.5 6.5l15 11M19.5 6.5l-15 11M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5"/>',
+    cover: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M4 8h16M4 12h16M4 16h16"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
+    unlock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.6"/>',
+    camera: '<rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 10.5 5-3v9l-5-3z"/>',
+    door: '<path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17M4 21h16"/><circle cx="14.5" cy="12" r=".9"/>',
+    motion: '<circle cx="12" cy="5" r="2"/><path d="m9 21 2-6-2.5-3 1-4 3 1 2 3h3M13 15l2 6"/>',
+    alert: '<path d="M12 3 2.5 20h19zM12 10v5M12 17.5v.5"/>',
+    scene: '<path d="m12 3 2.4 5.6 6 .5-4.6 4 1.4 5.9L12 15.9 6.8 19l1.4-5.9-4.6-4 6-.5z"/>',
+    power: '<path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+    home: '<path d="m3 11 9-7 9 7M5.5 9.5V20h13V9.5"/>',
+  };
+  const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.switch}</svg>`;
+  const isOn = (d) => (d.dominio === "climate" ? !["off", "unavailable"].includes(d.estado) : d.dominio === "cover" ? d.estado === "open" : d.estado === "on");
+  const SWITCHABLE = ["light", "switch", "input_boolean", "fan", "climate"];
+
+  let espacios = [], currentRoom = null, casaTimer = null, camTimer = null, idleTimer = null;
+  const fotoCache = new Map(); // id@version -> blob URL
+
+  function setEspacios(list) {
+    espacios = Array.isArray(list) ? list : [];
+    renderNav(); renderHomeCard();
+    if (currentRoom) {
+      if (espacios.some((e) => e.id === currentRoom)) renderRoom(); else showRoom(null);
+    }
+  }
+  const roomById = (id) => espacios.find((e) => e.id === id);
+  function resumen(e) {
+    const on = e.dispositivos.filter((d) => SWITCHABLE.includes(d.dominio) && isOn(d)).length;
+    return on ? `${on} encendido${on > 1 ? "s" : ""}` : "Todo apagado";
+  }
+
+  function renderNav() {
+    const nav = $("roomsNav");
+    nav.hidden = !espacios.length;
+    nav.innerHTML = "";
+    const add = (id, label, ic) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "dev" + (["on", "heat", "cool"].includes(d.estado) ? " on" : "");
-      b.innerHTML = `<span class="d-icon">${DICON[d.dominio] || "⚙️"}</span><span></span><small>${d.estado === "on" ? "Encendido" : d.estado === "off" ? "Apagado" : d.estado}</small>`;
-      b.children[1].textContent = d.nombre;
-      b.addEventListener("click", async () => {
-        b.disabled = true;
-        try { renderHome((await api("/api/casa", { entity_id: d.entity_id, servicio: "toggle" })).casa); } catch (e) { setState("error", e.message); }
-        b.disabled = false;
-      });
+      b.className = "tab" + ((currentRoom || "") === (id || "") ? " active" : "");
+      b.innerHTML = (ic ? icon(ic) : "") + "<span></span>";
+      b.lastChild.textContent = label;
+      b.addEventListener("click", () => showRoom(id));
+      nav.appendChild(b);
+    };
+    add(null, "Inicio", "home");
+    for (const e of espacios) add(e.id, e.nombre);
+  }
+
+  function renderHomeCard() {
+    const card = $("homeCard");
+    card.hidden = !espacios.length;
+    const box = $("homeRooms"); box.innerHTML = "";
+    for (const e of espacios) {
+      const b = document.createElement("button");
+      b.type = "button";
+      const on = e.dispositivos.some((d) => SWITCHABLE.includes(d.dominio) && isOn(d));
+      b.className = "dev" + (on ? " on" : "");
+      b.innerHTML = "<span></span><small></small>";
+      b.firstChild.textContent = e.nombre;
+      b.lastChild.textContent = resumen(e);
+      b.addEventListener("click", () => showRoom(e.id));
       box.appendChild(b);
     }
   }
+
+  function showRoom(id) {
+    currentRoom = id && roomById(id) ? id : null;
+    document.body.classList.toggle("room-open", Boolean(currentRoom));
+    $("room").hidden = !currentRoom;
+    clearInterval(casaTimer); clearInterval(camTimer); clearTimeout(idleTimer);
+    renderNav();
+    if (!currentRoom) return;
+    renderRoom(true);
+    casaTimer = setInterval(pollCasa, 8000);
+    camTimer = setInterval(refreshCams, 5000);
+    armIdle();
+  }
+  // Una tablet de pared vuelve sola al Inicio si nadie la toca en 3 minutos
+  function armIdle() {
+    clearTimeout(idleTimer);
+    if (currentRoom) idleTimer = setTimeout(() => showRoom(null), 180_000);
+  }
+  document.addEventListener("pointerdown", armIdle);
+
+  async function pollCasa() {
+    if (document.hidden || pending) return;
+    try { const r = await api("/api/casa"); if (!pending) setEspacios(r.espacios); } catch {}
+  }
+
+  // Acción sobre uno o varios aparatos: se refleja al instante y luego se confirma con el servidor
+  let pending = 0;
+  async function act(ids, servicio, datos, optimistic) {
+    ids = [].concat(ids);
+    if (optimistic) { for (const e of espacios) for (const d of e.dispositivos) if (ids.includes(d.entity_id)) optimistic(d); renderRoom(); renderHomeCard(); }
+    pending++;
+    try {
+      const r = await api("/api/casa", { entity_ids: ids, servicio, datos });
+      pending--;
+      if (!pending) setEspacios(r.espacios);
+    } catch (err) {
+      pending--;
+      setState("error", err.message);
+      setTimeout(() => setState("", "Listo"), 3000);
+      pollCasa();
+    }
+  }
+  const toggle = (d) => {
+    const on = isOn(d);
+    if (d.dominio === "climate") return act(d.entity_id, on ? "turn_off" : "turn_on", null, (x) => { x.estado = on ? "off" : "cool"; });
+    act(d.entity_id, on ? "turn_off" : "turn_on", null, (x) => { x.estado = on ? "off" : "on"; });
+  };
+
+  function stateText(d) {
+    if (d.estado === "unavailable") return "Sin conexión";
+    switch (d.dominio) {
+      case "light": return isOn(d) ? (d.regulable && d.brillo ? `${d.brillo}%` : "Encendida") : "Apagada";
+      case "fan": return isOn(d) ? (d.porcentaje ? `${d.porcentaje}%` : "Encendido") : "Apagado";
+      case "climate": return isOn(d) ? `A ${Math.round(d.objetivo ?? 0)}°` : "Apagado";
+      case "cover": return d.estado === "open" ? "Abierta" : d.estado === "closed" ? "Cerrada" : d.estado;
+      case "lock": return d.estado === "locked" ? "Con seguro" : d.estado === "unlocked" ? "Sin seguro" : d.estado;
+      case "binary_sensor": {
+        const on = d.estado === "on";
+        if (["door", "window", "opening", "garage_door"].includes(d.clase)) return on ? "Abierta" : "Cerrada";
+        if (["motion", "occupancy"].includes(d.clase)) return on ? "Movimiento" : "Sin movimiento";
+        return on ? "¡Alerta!" : "Normal";
+      }
+      default: return isOn(d) ? "Encendido" : "Apagado";
+    }
+  }
+  function iconFor(d) {
+    if (d.dominio === "lock") return d.estado === "locked" ? "lock" : "unlock";
+    if (d.dominio === "binary_sensor") return ["motion", "occupancy"].includes(d.clase) ? "motion" : ["gas", "smoke", "moisture"].includes(d.clase) ? "alert" : "door";
+    return d.dominio;
+  }
+  const mini = (label, title, fn) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "mini"; b.textContent = label; b.title = title;
+    b.addEventListener("click", (ev) => { ev.stopPropagation(); fn(); });
+    return b;
+  };
+
+  function tile(d) {
+    const el = document.createElement("div");
+    const off = d.estado === "unavailable";
+    const alerta = d.dominio === "binary_sensor" && d.estado === "on" && ["gas", "smoke", "moisture"].includes(d.clase);
+    const abierto = (d.dominio === "lock" && d.estado === "unlocked") || (d.dominio === "binary_sensor" && d.estado === "on" && !alerta);
+    el.className = "tile" + (isOn(d) && SWITCHABLE.concat("cover").includes(d.dominio) ? " on" : "") + (off ? " off" : "") + (alerta ? " alert" : "") + (abierto ? " warn" : "");
+    el.innerHTML = `<div class="t-top">${icon(iconFor(d))}<span class="t-big"></span></div><div class="t-name"></div><div class="t-state"></div><div class="t-ctl"></div>`;
+    el.querySelector(".t-name").textContent = d.nombre;
+    el.querySelector(".t-state").textContent = stateText(d);
+    const ctl = el.querySelector(".t-ctl");
+    if (off) return el;
+
+    if (SWITCHABLE.includes(d.dominio)) {
+      el.classList.add("tap");
+      el.addEventListener("click", () => toggle(d));
+    }
+    if (d.dominio === "light" && d.regulable && isOn(d)) {
+      const set = (v) => act(d.entity_id, "turn_on", { brightness_pct: v }, (x) => { x.brillo = v; });
+      ctl.append(mini("−", "Menos brillo", () => set(Math.max(10, (d.brillo || 50) - 25))), mini("+", "Más brillo", () => set(Math.min(100, (d.brillo || 50) + 25))));
+    }
+    if (d.dominio === "fan" && d.porcentaje != null && isOn(d)) {
+      const set = (v) => act(d.entity_id, "set_percentage", { percentage: v }, (x) => { x.porcentaje = v; });
+      ctl.append(mini("−", "Más lento", () => set(Math.max(33, d.porcentaje - 33))), mini("+", "Más rápido", () => set(Math.min(100, d.porcentaje + 33))));
+    }
+    if (d.dominio === "climate") {
+      if (d.actual != null) el.querySelector(".t-big").textContent = `${Math.round(d.actual)}°`;
+      if (isOn(d)) {
+        const set = (v) => act(d.entity_id, "set_temperature", { temperature: v }, (x) => { x.objetivo = v; });
+        const t = Math.round(d.objetivo ?? 24);
+        ctl.append(mini("−", "Más frío", () => set(Math.max(d.min ?? 16, t - 1))), mini("+", "Menos frío", () => set(Math.min(d.max ?? 30, t + 1))));
+      }
+    }
+    if (d.dominio === "cover") {
+      ctl.append(
+        mini("▲", "Abrir", () => act(d.entity_id, "open_cover", null, (x) => { x.estado = "open"; })),
+        mini("■", "Detener", () => act(d.entity_id, "stop_cover")),
+        mini("▼", "Cerrar", () => act(d.entity_id, "close_cover", null, (x) => { x.estado = "closed"; })),
+      );
+    }
+    if (d.dominio === "lock" && d.estado === "unlocked") {
+      ctl.append(mini("Poner seguro", "Cerrar con seguro", () => act(d.entity_id, "lock", null, (x) => { x.estado = "locked"; })));
+    }
+    return el;
+  }
+
+  function camTile(d) {
+    const el = document.createElement("button");
+    el.type = "button"; el.className = "tile cam";
+    el.innerHTML = `<img alt="" data-cam="${d.entity_id}" /><div class="cam-label">${icon("camera")}<span></span></div>`;
+    el.querySelector("span").textContent = d.nombre;
+    el.addEventListener("click", () => openCam(d));
+    return el;
+  }
+  async function loadCam(img) {
+    try {
+      const res = DEMO ? null : await fetch("/api/camara?entity=" + encodeURIComponent(img.dataset.cam), { headers: { Authorization: "Bearer " + store.key } });
+      if (DEMO) { img.src = demoCam(img.dataset.cam); return; }
+      if (!res.ok) throw new Error();
+      const url = URL.createObjectURL(await res.blob());
+      const old = img.src;
+      img.src = url;
+      img.classList.remove("nocam");
+      if (old.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(old), 1000);
+    } catch { img.classList.add("nocam"); }
+  }
+  function refreshCams() {
+    if (document.hidden) return;
+    document.querySelectorAll("#room img[data-cam], #camFull img[data-cam]").forEach((img) => { if (img.offsetParent !== null) loadCam(img); });
+  }
+  function openCam(d) {
+    $("camFullImg").dataset.cam = d.entity_id;
+    $("camFullImg").removeAttribute("src");
+    $("camFullName").textContent = d.nombre;
+    $("camFull").hidden = false;
+    loadCam($("camFullImg"));
+  }
+  $("camFull").addEventListener("click", () => { $("camFull").hidden = true; });
+
+  async function setBackground(e) {
+    const bg = $("roomBg");
+    const key = e.id + "@" + (e.foto || "");
+    if (bg.dataset.key === key) return;
+    bg.dataset.key = key;
+    const idx = Math.max(0, espacios.indexOf(e));
+    bg.style.backgroundImage = "";
+    bg.className = "room-bg g" + (idx % 5);
+    if (!e.foto) return;
+    try {
+      let url = fotoCache.get(key);
+      if (!url) {
+        if (DEMO) url = e.foto;
+        else {
+          const res = await fetch(`/api/espacio/${e.id}/foto`, { headers: { Authorization: "Bearer " + store.key } });
+          if (!res.ok) return;
+          url = URL.createObjectURL(await res.blob());
+        }
+        fotoCache.set(key, url);
+      }
+      if (bg.dataset.key === key) { bg.style.backgroundImage = `url("${url}")`; bg.classList.add("photo"); }
+    } catch {}
+  }
+
+  function renderRoom(first) {
+    const e = roomById(currentRoom);
+    if (!e) return;
+    setBackground(e);
+    $("roomName").textContent = e.nombre;
+    const chips = [resumen(e)];
+    for (const d of e.dispositivos) {
+      if (d.dominio === "sensor" && d.estado !== "unavailable" && !isNaN(Number(d.estado))) chips.push(d.clase === "temperature" ? `${Math.round(Number(d.estado))}°` : `Humedad ${Math.round(Number(d.estado))}%`);
+    }
+    $("roomChips").innerHTML = "";
+    for (const c of chips) { const s = document.createElement("span"); s.textContent = c; $("roomChips").appendChild(s); }
+
+    const onIds = e.dispositivos.filter((d) => SWITCHABLE.includes(d.dominio) && isOn(d)).map((d) => d.entity_id);
+    $("btnRoomOff").disabled = !onIds.length;
+    $("btnRoomOff").onclick = () => act(onIds, "turn_off", null, (x) => { x.estado = "off"; });
+
+    const scenes = $("roomScenes"); scenes.innerHTML = "";
+    for (const d of e.dispositivos.filter((x) => x.dominio === "scene")) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "scene"; b.innerHTML = icon("scene") + "<span></span>";
+      b.lastChild.textContent = d.nombre;
+      b.addEventListener("click", () => { b.classList.add("fired"); setTimeout(() => b.classList.remove("fired"), 900); act(d.entity_id, "turn_on"); });
+      scenes.appendChild(b);
+    }
+
+    // Las cámaras conservan su imagen entre repintados para que no parpadeen
+    const tiles = $("roomTiles");
+    const camsBefore = new Map([...tiles.querySelectorAll("img[data-cam]")].map((i) => [i.dataset.cam, i.src]));
+    tiles.innerHTML = "";
+    for (const d of e.dispositivos) {
+      if (d.dominio === "scene" || d.dominio === "sensor") continue;
+      if (d.dominio === "camera") {
+        const t = camTile(d); tiles.appendChild(t);
+        const img = t.querySelector("img");
+        if (camsBefore.get(d.entity_id)) img.src = camsBefore.get(d.entity_id); else loadCam(img);
+      } else tiles.appendChild(tile(d));
+    }
+    if (!tiles.children.length) tiles.innerHTML = '<p class="room-empty">Aún no hay aparatos en este espacio.</p>';
+    if (first) $("room").querySelector(".room-inner").scrollTop = 0;
+  }
+
+  $("btnHouseOff").addEventListener("click", () => {
+    const ids = espacios.flatMap((e) => e.dispositivos).filter((d) => SWITCHABLE.includes(d.dominio) && isOn(d)).map((d) => d.entity_id);
+    if (ids.length) act(ids, "turn_off", null, (x) => { x.estado = "off"; });
+  });
 
   async function refresh() {
     try {
@@ -141,10 +487,10 @@
       renderAgenda(panelData.agenda);
       renderShopping(panelData.lista);
       renderSpend(panelData.gasto);
-      renderHome(panelData.casa);
+      if (!pending) setEspacios(panelData.espacios && !panelData.espacios.error ? panelData.espacios : []);
       timers = panelData.temporizadores || [];
       renderTimers();
-      if (!busy && !listening) setState("", "Listo");
+      if (!busy && !listening && !DEMO) setState("", "Listo");
       ensureWakeWord();
     } catch (err) {
       setState("error", err.message);
@@ -509,6 +855,9 @@
     $("setKey").value = store.key; $("setWake").checked = store.wakeOn; $("setVoice").checked = store.voiceOn;
     $("setRate").value = store.rate; $("rateLabel").textContent = store.rate.toFixed(2);
     api("/api/health").then((h) => {
+      $("photoRow").hidden = h.rol !== "admin" || !espacios.length;
+      $("photoRoom").innerHTML = "";
+      for (const e of espacios) { const o = document.createElement("option"); o.value = e.id; o.textContent = e.nombre; if (e.id === currentRoom) o.selected = true; $("photoRoom").appendChild(o); }
       $("healthInfo").textContent = (h.rol === "admin" ? "⚠ Estás usando la clave principal. Para la tablet usa PANEL_PASSWORD. " : "Clave del panel (permisos limitados). ") + `Herramientas: ${h.herramientas.join(", ")}.`;
     }).catch(() => { $("healthInfo").textContent = ""; });
     dlg.showModal();
@@ -518,6 +867,28 @@
     store.key = $("setKey").value.trim(); store.wakeOn = $("setWake").checked; store.voiceOn = $("setVoice").checked; store.rate = Number($("setRate").value);
     if (!store.wakeOn && wakeActive) location.reload();
     refresh();
+  });
+  // La foto se reduce en el navegador (máx. 1920 px) antes de subirla
+  $("photoFile").addEventListener("change", async (ev) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = "";
+    if (!file) return;
+    const id = $("photoRoom").value;
+    $("photoMsg").textContent = "Subiendo…";
+    try {
+      const bmp = await createImageBitmap(file);
+      const k = Math.min(1, 1920 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.84));
+      const res = await fetch(`/api/espacio/${id}/foto`, { method: "POST", headers: { "Content-Type": "image/jpeg", Authorization: "Bearer " + store.key }, body: blob });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || `Error ${res.status}`);
+      $("photoMsg").textContent = "Foto guardada.";
+      $("roomBg").dataset.key = "";
+      pollCasa();
+    } catch (err) { $("photoMsg").textContent = "No se pudo: " + err.message; }
   });
   $("btnReset").addEventListener("click", async () => {
     try { await api("/api/reset", { sessionId: store.sessionId }); } catch {}
@@ -529,6 +900,7 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { keepAwake(); refresh(); } });
   keepAwake();
 
-  if (!store.key) dlg.showModal();
+  if (!store.key && !DEMO) dlg.showModal();
+  if (DEMO) setState("", "Demostración: toca los espacios");
   refresh();
 })();

@@ -12,7 +12,7 @@ import { getWeather } from "./tools/clima.js";
 import { readLista, applyLista } from "./tools/lista.js";
 import { readTimers, removeTimer } from "./tools/temporizador.js";
 import { getMonthSpend } from "./tools/finanzas.js";
-import { panelDevices, ha } from "./tools/homeassistant.js";
+import { getEspacios, controlar, camaraFoto, fotoPath, guardarFoto, haConfigured } from "./casa.js";
 import { calendarTools } from "./tools/calendar.js";
 import { todayISO } from "./tools/time.js";
 
@@ -141,7 +141,7 @@ app.get("/api/panel", requireAuth, async (req, res) => {
     settle(getWeather()),
     toolset.status.google ? settle(agendaHoy()) : Promise.resolve({ ok: false, e: "Google no conectado" }),
     toolset.status.finanzas ? settle(getMonthSpend()) : Promise.resolve({ ok: true, v: null }),
-    toolset.status.homeAssistant ? settle(panelDevices()) : Promise.resolve({ ok: true, v: null }),
+    haConfigured() ? settle(getEspacios()) : Promise.resolve({ ok: true, v: null }),
   ]);
   res.json({
     ahora: Date.now(),
@@ -151,7 +151,7 @@ app.get("/api/panel", requireAuth, async (req, res) => {
     lista: readLista(),
     temporizadores: readTimers(),
     gasto: gasto.ok ? gasto.v : { error: gasto.e },
-    casa: casa.ok ? casa.v : { error: casa.e },
+    espacios: casa.ok ? casa.v : { error: casa.e },
     voz: sttAvailable(),
     wake: config.picovoiceKey ? { picovoiceKey: config.picovoiceKey } : null,
   });
@@ -169,16 +169,47 @@ app.post("/api/temporizador", requireAuth, (req, res) => {
   res.json({ temporizadores: id ? removeTimer(String(id)) : readTimers() });
 });
 
-app.post("/api/casa", requireAuth, rateLimit, async (req, res) => {
-  const { entity_id, servicio } = req.body || {};
-  const dominio = String(entity_id || "").split(".")[0];
-  if (!["light", "switch", "fan", "input_boolean", "climate"].includes(dominio)) return res.status(400).json({ error: "Dispositivo no permitido." });
-  const svc = ["turn_on", "turn_off", "toggle"].includes(servicio) ? servicio : "toggle";
+// Estado de la casa por espacios (el panel lo consulta seguido mientras hay un espacio abierto)
+app.get("/api/casa", requireAuth, async (req, res) => {
   try {
-    await ha("POST", `/services/${dominio}/${svc}`, { entity_id });
-    res.json({ ok: true, casa: await panelDevices() });
+    res.json({ espacios: haConfigured() ? await getEspacios() : null });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/casa", requireAuth, rateLimit, async (req, res) => {
+  try {
+    await controlar(req.body || {});
+    res.json({ ok: true, espacios: await getEspacios() });
+  } catch (err) {
+    res.status(/permitid|puede|Falta/.test(err.message) ? 400 : 500).json({ error: err.message });
+  }
+});
+
+app.get("/api/camara", requireAuth, async (req, res) => {
+  try {
+    const { type, body } = await camaraFoto(String(req.query.entity || ""));
+    res.set({ "Content-Type": type, "Cache-Control": "no-store" }).send(body);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+// Foto de fondo de cada espacio. Verla: cualquier clave. Cambiarla: solo la clave principal.
+app.get("/api/espacio/:id/foto", requireAuth, (req, res) => {
+  const p = fotoPath(String(req.params.id));
+  if (!p) return res.status(404).json({ error: "Sin foto." });
+  res.set("Cache-Control", "private, max-age=86400").sendFile(p);
+});
+app.post("/api/espacio/:id/foto", requireAuth, express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "8mb" }), (req, res) => {
+  if (req.role !== "admin") return res.status(403).json({ error: "Las fotos se cambian con la clave principal, no con la del panel." });
+  if (!req.body?.length) return res.status(400).json({ error: "No llegó la imagen." });
+  try {
+    guardarFoto(String(req.params.id), req.get("content-type"), req.body);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

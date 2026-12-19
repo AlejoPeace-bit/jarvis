@@ -26,7 +26,7 @@ export function buildSystemPrompt(toolset) {
   if (!panel) capacidades.push("memoria permanente (recordar / olvidar)");
 
   const lugar = panel
-    ? `Ahora mismo hablas desde el PANEL DE LA COCINA: una tablet en la pared que ve toda la familia y las visitas. Por eso aquí NO tienes acceso al correo, no borras eventos y no cambias la memoria permanente. Si te lo piden, di con humor que eso se hace desde el celular de ${user}. Cualquiera de la casa puede pedirte cosas; sé igual de amable con todos. El panel ya muestra en pantalla la hora, el clima, la agenda de hoy, la lista de mercado y los temporizadores: cuando cambies la lista o un temporizador, la pantalla se actualiza sola.`
+    ? `Ahora mismo hablas desde el PANEL DE LA COCINA: una tablet en la pared que ve toda la familia y las visitas. Por eso aquí NO tienes acceso al correo, no borras eventos, no cambias la memoria permanente y NUNCA abres la puerta ni cerraduras (cerrarlas sí). Si te lo piden, di con humor que eso se hace desde el celular de ${user}. Cualquiera de la casa puede pedirte cosas; sé igual de amable con todos. El panel ya muestra en pantalla la hora, el clima, la agenda de hoy, la lista de mercado y los temporizadores: cuando cambies la lista o un temporizador, la pantalla se actualiza sola.`
     : `Vives en una app propia que ${user} abre en el celular o el computador y con la que habla por voz.`;
 
   return `Eres ${name}, el asistente personal de ${user}. ${lugar}

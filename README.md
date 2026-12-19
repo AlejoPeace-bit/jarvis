@@ -64,6 +64,10 @@ Pruébalo: *"¿Qué tengo mañana?"*, *"Agéndame visita de obra el martes a las
 
 `https://TU-DOMINIO/panel.html`: hora, clima, agenda de hoy, lista de mercado (tocable), temporizadores, gasto del mes y botones de la casa, con Jarvis dentro. Pensado para una tablet Android con **Fully Kiosk Browser**.
 
+**Espacios:** arriba hay una pestaña por cada *área* de Home Assistant. Cada una abre un tablero con la foto o el render del cuarto de fondo y un botón grande por aparato: luces, enchufes, ventilador (velocidad), aire (temperatura), persianas, cámaras (imagen que se actualiza; toca para verla en grande), sensores, escenas y "Apagar todo". Para que un aparato salga en su espacio, asígnale el área en Home Assistant (Ajustes → Dispositivos → el aparato → Área). La foto de fondo se sube desde Ajustes del panel **entrando con la clave principal** (desde el celular o el computador, no desde la tablet). `panel.html?demo` muestra una casa de ejemplo sin tocar nada real.
+
+**Cerraduras:** el panel y la voz del panel pueden *poner el seguro*, nunca abrir. Desde la app principal, abrir exige confirmación explícita.
+
 **Seguridad (importante, es una pantalla que ve todo el mundo):**
 - Usa `PANEL_PASSWORD`, nunca la clave principal. Esa clave solo puede: agenda (ver y crear), lista, temporizadores, clima, gasto del mes, casa y medios. **No** lee ni envía correo, **no** borra eventos y **no** toca la memoria permanente. Su conversación va aparte de la del celular.
 - Si se pierde la tablet, cambia `PANEL_PASSWORD` y Deploy: la tablet queda fuera sin afectar tu celular.

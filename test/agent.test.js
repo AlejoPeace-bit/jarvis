@@ -179,3 +179,23 @@ test("temporizadores: crear, ver y cancelar", async () => {
   assert.match(c.texto, /Cancelé 1/);
   assert.equal(readTimers().length, 0);
 });
+
+test("cerraduras: el panel nunca abre y la app principal exige confirmación", async () => {
+  process.env.HA_URL = process.env.HA_URL || "http://127.0.0.1:9";
+  const { homeAssistantTools } = await import("../server/tools/homeassistant.js");
+  const { config } = await import("../server/config.js");
+  config.homeAssistant.url ||= "http://127.0.0.1:9";
+  config.homeAssistant.token ||= "x";
+  const tool = homeAssistantTools().find((t) => t.definition.name === "casa_controlar");
+  const args = { dominio: "lock", servicio: "unlock", entity_id: "lock.puerta" };
+  assert.match(await tool.execute({ ...args, confirmado: true }, { role: "panel" }), /no está permitido desde el panel/);
+  assert.match(await tool.execute(args, { role: "admin" }), /requiere confirmación/);
+});
+
+test("panel: la lista blanca de acciones rechaza abrir cerraduras y servicios ajenos", async () => {
+  const { controlar, slug } = await import("../server/casa.js");
+  await assert.rejects(controlar({ entity_id: "lock.puerta", servicio: "unlock" }), /Abrir la puerta/);
+  await assert.rejects(controlar({ entity_id: "light.sala", servicio: "restart" }), /no permitida/);
+  await assert.rejects(controlar({ entity_id: "../etc", servicio: "turn_on" }), /Falta/);
+  assert.equal(slug("Habitación Niños"), "habitacion-ninos");
+});

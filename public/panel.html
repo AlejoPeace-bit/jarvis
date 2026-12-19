@@ -12,6 +12,8 @@
   <link rel="stylesheet" href="/panel.css" />
 </head>
 <body>
+  <nav class="rooms-nav" id="roomsNav" hidden></nav>
+
   <main class="grid" id="grid">
     <!-- Columna 1: hora y clima -->
     <section class="col col-1">
@@ -51,6 +53,12 @@
         <div class="card-title">Temporizadores <small class="muted">“Jarvis, pon 12 minutos para el arroz”</small></div>
         <div class="timers-list" id="timers"><p class="muted empty">Ninguno activo</p></div>
       </div>
+      <div class="card home" id="homeCard" hidden>
+        <div class="card-title">Casa
+          <button type="button" class="link" id="btnHouseOff" title="Apagar todo en la casa">apagar todo</button>
+        </div>
+        <div class="devices" id="homeRooms"></div>
+      </div>
     </section>
 
     <!-- Columna 3: lista de mercado y casa -->
@@ -78,12 +86,30 @@
           <button type="button" data-q="Pon música tranquila para cocinar">🎵 Música</button>
         </div>
       </div>
-      <div class="card home" id="homeCard" hidden>
-        <div class="card-title">Casa</div>
-        <div class="devices" id="devices"></div>
-      </div>
     </section>
   </main>
+
+  <!-- Vista de un espacio: foto de fondo y botones grandes -->
+  <section class="room" id="room" hidden>
+    <div class="room-bg" id="roomBg"></div>
+    <div class="room-inner">
+      <header class="room-head">
+        <div>
+          <h1 id="roomName"></h1>
+          <div class="room-chips" id="roomChips"></div>
+        </div>
+        <button type="button" class="room-off" id="btnRoomOff">Apagar todo</button>
+      </header>
+      <div class="room-scenes" id="roomScenes"></div>
+      <div class="room-tiles" id="roomTiles"></div>
+    </div>
+  </section>
+
+  <!-- Cámara en grande -->
+  <div class="camfull" id="camFull" hidden>
+    <img id="camFullImg" alt="" />
+    <div class="camfull-name" id="camFullName"></div>
+  </div>
 
   <!-- Reproductor (videos / podcasts) -->
   <section class="player" id="player" hidden>
@@ -127,6 +153,13 @@
       <label>Velocidad <span id="rateLabel">1.0</span>
         <input type="range" id="setRate" min="0.7" max="1.4" step="0.05" value="1" />
       </label>
+      <div id="photoRow" hidden>
+        <label>Foto de fondo de un espacio
+          <select id="photoRoom"></select>
+        </label>
+        <input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp" />
+        <p class="hint" id="photoMsg"></p>
+      </div>
       <div class="settings-actions">
         <button type="button" id="btnReset" class="ghost">Nueva conversación</button>
         <button type="submit" id="btnSaveSettings">Guardar</button>
