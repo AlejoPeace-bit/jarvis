@@ -112,8 +112,8 @@ app.post("/api/chat", requireAuth, rateLimit, async (req, res) => {
     res.json({ ...result, sessionId: sid.replace(/^panel-/, "") });
   } catch (err) {
     console.error("Error en /api/chat:", err);
-    const msg = err?.error?.error?.message || err?.message || "Error desconocido";
-    res.status(500).json({ error: msg });
+    const raw = err?.error?.error?.message || err?.message || "Error desconocido";
+    res.status(500).json({ error: mensajeClaro(raw, err?.status) });
   }
 });
 
@@ -133,6 +133,15 @@ async function agendaHoy() {
   if (!raw.startsWith("[")) return [];
   return JSON.parse(raw).map((e) => ({ titulo: e.titulo, inicio: e.inicio, fin: e.fin, lugar: e.lugar }));
 }
+// Traduce los errores más comunes del servicio de IA a algo que se entienda en la pantalla
+function mensajeClaro(raw, status) {
+  if (/credit balance/i.test(raw)) return "Se acabó el saldo de la cuenta de Anthropic. Hay que recargar créditos para que pueda responder.";
+  if (status === 401 || /invalid x-api-key|authentication/i.test(raw)) return "La clave de Anthropic no es válida. Hay que actualizarla en el servidor.";
+  if (status === 429) return "Estoy recibiendo demasiadas peticiones. Intenta de nuevo en un momento.";
+  if (status === 529 || /overloaded/i.test(raw)) return "El servicio está saturado en este momento. Intenta de nuevo en un momento.";
+  return raw;
+}
+
 const settle = (p) => p.then((v) => ({ ok: true, v })).catch((e) => ({ ok: false, e: e.message }));
 
 app.get("/api/panel", requireAuth, async (req, res) => {
