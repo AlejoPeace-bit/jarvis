@@ -668,7 +668,9 @@
 
   async function startListening() {
     if (listening || busy) return;
-    if (!serverVoice || !canRecord) { setState("error", "Falta la voz del servidor (GROQ_API_KEY)"); return; }
+    if (DEMO) { setState("", "En la demostración Jarvis no escucha. Abre el panel sin “?demo” para hablarle"); return; }
+    if (!canRecord) { setState("error", "Este navegador no deja usar el micrófono"); return; }
+    if (!serverVoice) { setState("error", "Falta la voz del servidor (GROQ_API_KEY)"); return; }
     if (synth?.speaking) synth.cancel();
     if (player.isPlaying()) { player.pause(); pausedForListening = true; }
     wakePause();
