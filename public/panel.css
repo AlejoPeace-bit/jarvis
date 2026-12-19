@@ -158,7 +158,7 @@ small { font-size: .75em; font-weight: 400; }
 .settings-form input[type="file"] { color: var(--muted); font-size: 14px; margin-top: 8px; }
 
 /* ---------- Reproductor ---------- */
-.player { padding: 10px 16px; border-top: 1px solid var(--line); background: var(--bg-2); }
+.player { grid-row: 3; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--bg-2); }
 .player[hidden] { display: none; }
 .player-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .player-head img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
@@ -173,7 +173,7 @@ small { font-size: .75em; font-weight: 400; }
 body.video-open .grid, body.video-open .room, body.room-open .grid { display: none; }
 
 /* ---------- Barra de Jarvis ---------- */
-.bar { display: flex; align-items: center; gap: 16px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: rgba(11,15,20,.9); }
+.bar { grid-row: 4; display: flex; align-items: center; gap: 16px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: rgba(11,15,20,.9); }
 .orb-btn { background: none; border: none; padding: 8px; cursor: pointer; border-radius: 50%; }
 .orb { position: relative; width: 56px; height: 56px; border-radius: 50%;
   background: radial-gradient(circle at 50% 50%, #cdefff 0%, var(--accent) 35%, #0b3a4d 70%, transparent 72%);
