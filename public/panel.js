@@ -673,7 +673,7 @@
     if (player.isPlaying()) { player.pause(); pausedForListening = true; }
     wakePause();
     try {
-      if (!mediaStream) mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (!mediaStream) mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch {
       setState("error", "Sin permiso de micrófono"); wakeResume(); return;
     }
@@ -690,28 +690,42 @@
   }
   function startVad() {
     const started = Date.now();
-    let heardVoice = false, lastVoice = Date.now(), analyser = null, data = null;
+    let heardVoice = false, lastVoice = Date.now(), voiceMs = 0, floor = 0.02, smooth = 0;
+    let analyser = null, data = null;
     try {
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
       audioCtx.resume?.();
       const src = audioCtx.createMediaStreamSource(mediaStream);
-      analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024; src.connect(analyser);
-      data = new Uint8Array(analyser.fftSize);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 2048;
+      src.connect(analyser);
+      data = new Float32Array(analyser.fftSize);
     } catch { analyser = null; }
+
     clearInterval(vadTimer);
     vadTimer = setInterval(() => {
       const now = Date.now();
       if (analyser) {
-        analyser.getByteTimeDomainData(data);
+        if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(data);
+        else { const b = new Uint8Array(data.length); analyser.getByteTimeDomainData(b); for (let i = 0; i < b.length; i++) data[i] = (b[i] - 128) / 128; }
         let sum = 0;
-        for (let i = 0; i < data.length; i++) { const v = (data[i] - 128) / 128; sum += v * v; }
+        for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
         const rms = Math.sqrt(sum / data.length);
-        if (rms > 0.025) { heardVoice = true; lastVoice = now; }
-        if (heardVoice && now - lastVoice > 1300) return stopRecording();
+        // El umbral se adapta al ruido del lugar: en silencio capta voz baja o lejana,
+        // con televisor o ventilador no se queda grabando para siempre.
+        smooth = smooth ? smooth * 0.7 + rms * 0.3 : rms;
+        floor = Math.min(smooth, floor * 1.002 + 0.00001);
+        const umbral = Math.min(0.09, Math.max(0.01, floor * 3));
+        if (rms > umbral) { voiceMs += 50; if (voiceMs >= 150) { heardVoice = true; lastVoice = now; } }
+        else voiceMs = Math.max(0, voiceMs - 25);
+        // Pausa para terminar: 1,8 s (da tiempo de pensar a mitad de frase)
+        if (heardVoice && now - lastVoice > 1800) return stopRecording();
         if (!heardVoice && now - started > 7000) { discardRecording = true; return stopRecording(); }
-      } else if (now - started > 10000) return stopRecording();
+      } else if (now - started > 10000) {
+        return stopRecording(); // sin medidor de volumen: corta a los 10 s
+      }
       if (now - started > 45000) stopRecording();
-    }, 100);
+    }, 50);
   }
   function stopRecording() {
     clearInterval(vadTimer); vadTimer = null;

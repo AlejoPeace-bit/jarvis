@@ -199,3 +199,16 @@ test("panel: la lista blanca de acciones rechaza abrir cerraduras y servicios aj
   await assert.rejects(controlar({ entity_id: "../etc", servicio: "turn_on" }), /Falta/);
   assert.equal(slug("Habitación Niños"), "habitacion-ninos");
 });
+
+test("voz: descarta silencio, frases fantasma y eco dudoso, pero conserva órdenes reales", async () => {
+  const { limpiar } = await import("../server/stt.js");
+  const ctx = "Apaga la luz de la sala. Agrega leche y huevos a la lista de mercado.";
+  assert.equal(limpiar({ segments: [{ text: " Subtítulos realizados por la comunidad de Amara.org", avg_logprob: -0.3, no_speech_prob: 0.2 }] }, ctx).text, "");
+  assert.equal(limpiar({ segments: [{ text: " Gracias.", avg_logprob: -0.4, no_speech_prob: 0.1 }] }, ctx).text, "");
+  assert.equal(limpiar({ segments: [{ text: " algo raro", avg_logprob: -1.0, no_speech_prob: 0.9 }] }, ctx).motivo, "sin voz");
+  // Eco del contexto con baja confianza: fuera. La misma frase dicha con claridad: se conserva.
+  assert.equal(limpiar({ segments: [{ text: " Apaga la luz de la sala.", avg_logprob: -1.1, no_speech_prob: 0.5 }] }, ctx).text, "");
+  assert.equal(limpiar({ segments: [{ text: " Apaga la luz de la sala.", avg_logprob: -0.2, no_speech_prob: 0.01 }] }, ctx).text, "Apaga la luz de la sala.");
+  assert.equal(limpiar({ segments: [{ text: " Anota un gasto", avg_logprob: -0.2 }, { text: " de cincuenta mil.", avg_logprob: -0.3 }] }, ctx).text, "Anota un gasto de cincuenta mil.");
+  assert.equal(limpiar({ text: "Hola Jarvis" }, ctx).text, "Hola Jarvis");
+});

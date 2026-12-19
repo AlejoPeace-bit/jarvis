@@ -60,6 +60,8 @@ export const config = {
     groqKey: env.GROQ_API_KEY || "",
     openaiKey: env.OPENAI_API_KEY || "",
     model: env.STT_MODEL || "",
+    // Nombres propios que usas seguido (personas, obras, clientes), en una frase o separados por comas
+    vocab: env.STT_VOCAB || "",
   },
 
   // Clima (Open-Meteo, sin clave). Por defecto Villavicencio.
