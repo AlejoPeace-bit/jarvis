@@ -10,6 +10,7 @@ import { listaTools } from "./lista.js";
 import { temporizadorTools } from "./temporizador.js";
 import { climaTools } from "./clima.js";
 import { finanzasTools } from "./finanzas.js";
+import { recordatorioTools } from "../recordatorios.js";
 import { isConfigured as googleConfigured, isConnected as googleConnected } from "../google.js";
 
 /**
@@ -20,14 +21,14 @@ import { isConfigured as googleConfigured, isConnected as googleConnected } from
  */
 const PANEL_ALLOWED = new Set([
   "hora_actual", "clima", "consultar_agenda", "crear_evento",
-  "lista_mercado", "temporizador", "gasto_del_mes",
+  "lista_mercado", "temporizador", "recordatorio", "gasto_del_mes",
   "casa_estado", "casa_controlar",
   "poner_video", "poner_podcast", "controlar_reproductor",
   "ejecutar_flujo",
 ]);
 
-export function buildToolset(role = "admin") {
-  let tools = [...timeTools, ...climaTools, ...memoryTools, ...listaTools, ...temporizadorTools];
+export function buildToolset(role = "admin", { canal = "" } = {}) {
+  let tools = [...timeTools, ...climaTools, ...memoryTools, ...listaTools, ...temporizadorTools, ...recordatorioTools];
   const google = googleConfigured() && googleConnected();
   if (google) tools.push(...calendarTools, ...gmailTools, ...finanzasTools());
   tools.push(...n8nTools(), ...homeAssistantTools(), ...mediaTools());
@@ -36,6 +37,7 @@ export function buildToolset(role = "admin") {
   const byName = new Map(tools.map((t) => [t.definition.name, t]));
   return {
     role,
+    canal,
     definitions: tools.map((t) => t.definition),
     names: [...byName.keys()],
     status: {
@@ -49,7 +51,7 @@ export function buildToolset(role = "admin") {
       const tool = byName.get(name);
       if (!tool) return { content: `ERROR: herramienta desconocida '${name}'.`, isError: true };
       try {
-        const out = await tool.execute(input || {}, { role });
+        const out = await tool.execute(input || {}, { role, canal });
         // Las herramientas con efecto en la app devuelven { texto, media }: el texto va a Claude y media a la app
         if (out && typeof out === "object" && out.media) {
           return { content: String(out.texto ?? ""), isError: false, media: out.media };

@@ -24,6 +24,8 @@ const ACTION_LABELS = {
   ejecutar_flujo: "Automatización ejecutada",
   casa_estado: "Casa consultada",
   casa_controlar: "Casa controlada",
+  recordatorio: "Recordatorio",
+  resumen_diario: "Resumen de la mañana",
   recordar: "Guardado en memoria",
   olvidar: "Memoria actualizada",
   hora_actual: "Hora consultada",
@@ -58,9 +60,9 @@ export function sinPensamiento(messages) {
  * Procesa un mensaje del usuario y devuelve la respuesta final.
  * `deps` permite inyectar cliente/herramientas en pruebas.
  */
-export async function runAgent({ sessionId, message, role = "admin" }, deps = {}) {
+export async function runAgent({ sessionId, message, role = "admin", canal = "" }, deps = {}) {
   const client = deps.client || getClient();
-  const toolset = deps.toolset || buildToolset(role);
+  const toolset = deps.toolset || buildToolset(role, { canal });
   const system = deps.system || buildSystemPrompt(toolset);
 
   const history = sinPensamiento(sessionStore.get(sessionId));

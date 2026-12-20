@@ -42,3 +42,46 @@ export const timeTools = [
     },
   },
 ];
+
+// ---------- Ayudas de fecha para recordatorios ----------
+function partes(ms, tz = config.timezone) {
+  const p = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short",
+  }).formatToParts(new Date(ms));
+  const get = (t) => p.find((x) => x.type === t).value;
+  return { fecha: `${get("year")}-${get("month")}-${get("day")}`, hora: `${get("hour")}:${get("minute")}`, dia: get("weekday") };
+}
+/** Desfase de la zona horaria en ese instante, ej. "-05:00". */
+export function tzOffset(ms = Date.now(), tz = config.timezone) {
+  const v = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "longOffset" })
+    .formatToParts(new Date(ms)).find((p) => p.type === "timeZoneName")?.value.replace("GMT", "");
+  return v || "+00:00";
+}
+/** "HH:MM" local de un instante. */
+export const horaLocal = (ms, tz = config.timezone) => partes(ms, tz).hora;
+/** Texto corto para leer: "hoy a las 17:00", "mañana a las 06:30", "lun 21 dic, 09:00". */
+export function cuandoTexto(ms, ahora = Date.now(), tz = config.timezone) {
+  const a = partes(ms, tz), h = partes(ahora, tz), m = partes(ahora + 86_400_000, tz);
+  if (a.fecha === h.fecha) return `hoy a las ${a.hora}`;
+  if (a.fecha === m.fecha) return `mañana a las ${a.hora}`;
+  const f = new Intl.DateTimeFormat("es-CO", { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).format(new Date(ms));
+  return `${f}, ${a.hora}`;
+}
+/**
+ * Próximo instante (ms) en que el reloj local marca hhmm, estrictamente después de `desde`.
+ * Con laborales: true se salta sábados y domingos.
+ */
+export function proximaHora(hhmm, { desde = Date.now(), laborales = false, tz = config.timezone } = {}) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm).trim());
+  if (!m || +m[1] > 23 || +m[2] > 59) throw new Error("Hora inválida (usa HH:MM).");
+  const hh = m[1].padStart(2, "0"), mm = m[2];
+  for (let i = 0; i < 9; i++) {
+    const ref = desde + i * 86_400_000;
+    const { fecha } = partes(ref, tz);
+    const t = Date.parse(`${fecha}T${hh}:${mm}:00${tzOffset(ref, tz)}`);
+    if (t <= desde) continue;
+    if (laborales && ["Sat", "Sun"].includes(partes(t, tz).dia)) continue;
+    return t;
+  }
+  throw new Error("No se pudo calcular la próxima hora.");
+}

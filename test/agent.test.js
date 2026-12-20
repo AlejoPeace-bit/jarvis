@@ -237,3 +237,87 @@ test("historial: no guarda bloques de razonamiento y se recupera si el historial
   assert.deepEqual(vistos, [3, 1]);
   assert.equal(sessionStore.get("th2").length, 2);
 });
+
+test("recordatorios: crear, sonar una vez, repetir y respetar el destino", async () => {
+  const R = await import("../server/recordatorios.js");
+  const { proximaHora, horaLocal } = await import("../server/tools/time.js");
+  const ahora = Date.now();
+
+  // Próxima hora local: siempre en el futuro y a la hora pedida
+  const p = proximaHora("06:30", { desde: ahora });
+  assert.ok(p > ahora && p - ahora <= 86_400_000);
+  assert.equal(horaLocal(p), "06:30");
+  const lab = proximaHora("06:30", { desde: Date.parse("2026-12-18T20:00:00-05:00"), laborales: true }); // viernes en la noche
+  assert.equal(new Date(lab).toISOString(), "2026-12-21T11:30:00.000Z"); // lunes 06:30 de Bogotá
+  assert.throws(() => proximaHora("25:00"));
+
+  const uno = R.crear({ texto: "Llamar al proveedor", cuando: ahora - 1000, destino: "celular" });
+  const casa = R.crear({ texto: "Sacar la basura", cuando: ahora - 1000, destino: "ambos", repetir: "diario" });
+  R.crear({ texto: "Solo panel", cuando: ahora - 1000, destino: "panel" });
+  R.crear({ texto: "Futuro", cuando: ahora + 3600_000, destino: "celular" });
+
+  const enviados = [];
+  const d1 = await R.tick(ahora, { notificar: async (t) => enviados.push(t) });
+  assert.equal(d1.length, 3);
+  assert.deepEqual(enviados, ["⏰ Recordatorio: Llamar al proveedor", "⏰ Recordatorio: Sacar la basura"]); // "Solo panel" no va al celular
+  assert.equal((await R.tick(ahora + 1000, { notificar: async (t) => enviados.push(t) })).length, 0); // no repite
+
+  // El panel ve los suyos (también el que acaba de sonar), nunca los que son solo del celular
+  const panel = R.paraPanel(ahora + 1000);
+  assert.deepEqual(panel.map((r) => r.texto).sort(), ["Sacar la basura", "Solo panel"]);
+  const rep = panel.find((r) => r.id === casa.id);
+  assert.ok(rep.cuando > ahora && rep.ultimo === casa.cuando); // el diario quedó para mañana
+
+  // Herramienta: el panel no ve ni cancela lo personal
+  const tool = R.recordatorioTools[0];
+  assert.ok(!(await tool.execute({ accion: "ver" }, { role: "panel" })).includes("Futuro"));
+  assert.ok((await tool.execute({ accion: "ver" }, { role: "admin" })).includes("Futuro"));
+  await tool.execute({ accion: "cancelar" }, { role: "panel" });
+  assert.ok((await tool.execute({ accion: "ver" }, { role: "admin" })).includes("Futuro"));
+  assert.match(await tool.execute({ accion: "crear", texto: "x", cuando: "2020-01-01T10:00:00-05:00" }, {}), /ya pasó/);
+  // Sin Telegram, lo personal cae al panel y se avisa
+  const sinTg = await tool.execute({ accion: "crear", texto: "Pagar la luz", cuando: new Date(ahora + 7200_000).toISOString() }, { role: "admin" });
+  assert.match(sinTg.texto, /solo en el panel/);
+  assert.ok(uno.id);
+});
+
+test("telegram: solo responde a chats autorizados, transcribe notas de voz y no abre cerraduras", async () => {
+  const { config } = await import("../server/config.js");
+  const T = await import("../server/telegram.js");
+  config.telegram.token = "TEST";
+  config.telegram.chatIds = ["111"];
+  const llamadas = [];
+  const fetchImpl = async (url, opts) => {
+    const metodo = url.split("/").pop();
+    if (url.includes("/file/bot")) return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    const body = opts?.body ? JSON.parse(opts.body) : {};
+    llamadas.push({ metodo, body });
+    return { status: 200, json: async () => ({ ok: true, result: metodo === "getFile" ? { file_path: "voice/a.oga", file_size: 3 } : {} }) };
+  };
+  const pedidos = [];
+  const deps = {
+    fetchImpl,
+    agente: async (p) => { pedidos.push(p); return { reply: "Hecho.", media: { tipo: "youtube", id: "abc" } }; },
+    transcribir: async () => "qué tengo mañana",
+  };
+
+  await T.atender({ chat: { id: 999, type: "private" }, text: "hola" }, deps);
+  assert.equal(pedidos.length, 0);
+  assert.match(llamadas.at(-1).body.text, /no está autorizado/);
+  const n = llamadas.length;
+  await T.atender({ chat: { id: 999, type: "private" }, text: "hola otra vez" }, deps); // no se le insiste
+  assert.equal(llamadas.length, n);
+
+  await T.atender({ chat: { id: 111, type: "private" }, voice: { file_id: "f1", mime_type: "audio/ogg" } }, deps);
+  assert.deepEqual(pedidos[0], { sessionId: "tg-111", message: "qué tengo mañana", role: "admin", canal: "telegram" });
+  const textos = llamadas.filter((l) => l.metodo === "sendMessage" && l.body.chat_id === 111).map((l) => l.body.text);
+  assert.deepEqual(textos, ["🎙 qué tengo mañana", "Hecho.\nhttps://youtu.be/abc"]);
+
+  // Por Telegram no se abre la puerta, ni con confirmación
+  const { homeAssistantTools } = await import("../server/tools/homeassistant.js");
+  config.homeAssistant.url = config.homeAssistant.url || "http://ha.test";
+  config.homeAssistant.token = config.homeAssistant.token || "x";
+  const ctrl = homeAssistantTools().find((t) => t.definition.name === "casa_controlar");
+  assert.match(await ctrl.execute({ dominio: "lock", servicio: "unlock", entity_id: "lock.puerta", confirmado: true }, { role: "admin", canal: "telegram" }), /no está permitido por Telegram/);
+  config.telegram.token = ""; config.telegram.chatIds = [];
+});

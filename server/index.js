@@ -15,6 +15,8 @@ import { getMonthSpend } from "./tools/finanzas.js";
 import { getEspacios, controlar, camaraFoto, fotoPath, guardarFoto, haConfigured } from "./casa.js";
 import { calendarTools } from "./tools/calendar.js";
 import { todayISO } from "./tools/time.js";
+import { paraPanel as recordatoriosPanel, tick as tickRecordatorios, PROMPT_RESUMEN } from "./recordatorios.js";
+import { iniciarTelegram, enviar as enviarTelegram, telegramListo } from "./telegram.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
@@ -80,6 +82,7 @@ app.get("/api/health", requireAuth, (req, res) => {
     homeAssistant: toolset.status.homeAssistant,
     youtube: toolset.status.youtube,
     voz: sttAvailable(),
+    telegram: telegramListo(),
     herramientas: toolset.names,
   });
 });
@@ -159,6 +162,7 @@ app.get("/api/panel", requireAuth, async (req, res) => {
     agenda: agenda.ok ? agenda.v : { error: agenda.e },
     lista: readLista(),
     temporizadores: readTimers(),
+    recordatorios: recordatoriosPanel(),
     gasto: gasto.ok ? gasto.v : { error: gasto.e },
     espacios: casa.ok ? casa.v : { error: casa.e },
     voz: sttAvailable(),
@@ -171,6 +175,10 @@ app.post("/api/lista", requireAuth, (req, res) => {
   if (!["agregar", "quitar", "alternar", "marcar", "desmarcar", "limpiar_hechos", "vaciar"].includes(accion)) return res.status(400).json({ error: "Acción inválida." });
   const { items: lista } = applyLista({ accion, id, items: items ? [].concat(items).slice(0, 20).map((t) => String(t).slice(0, 80)) : [] });
   res.json({ lista });
+});
+
+app.get("/api/recordatorios", requireAuth, (req, res) => {
+  res.json({ recordatorios: recordatoriosPanel() });
 });
 
 app.post("/api/temporizador", requireAuth, (req, res) => {
@@ -252,7 +260,25 @@ app.use(
   }),
 );
 
+// ---------- Recordatorios, resumen de la mañana y Telegram ----------
+function iniciarSegundoPlano() {
+  const notificar = (texto) => (telegramListo() ? enviarTelegram(texto) : Promise.resolve());
+  const resumir = async () => {
+    sessionStore.reset("resumen");
+    const out = await runAgent({ sessionId: "resumen", message: PROMPT_RESUMEN, role: "admin", canal: "telegram" });
+    return out.reply;
+  };
+  setInterval(() => tickRecordatorios(Date.now(), { notificar, resumir }).catch((e) => console.warn("[recordatorios]", e.message)), 15_000);
+  iniciarTelegram({
+    agente: runAgent,
+    transcribir: sttAvailable() ? transcribe : null,
+    reset: (sid) => sessionStore.reset(sid),
+    mensajeClaro: (err) => mensajeClaro(err?.error?.error?.message || err?.message || "Algo falló.", err?.status),
+  });
+}
+
 app.listen(config.port, () => {
+  iniciarSegundoPlano();
   console.log(`${config.assistantName} escuchando en http://localhost:${config.port}`);
   console.log(`Google: ${googleAuth.isConfigured() ? (googleAuth.isConnected() ? "conectado" : "configurado, falta autorizar en /auth/google?key=...") : "no configurado"}`);
   if (!config.password) console.warn("ADVERTENCIA: define JARVIS_PASSWORD; sin ella la API rechaza todo.");

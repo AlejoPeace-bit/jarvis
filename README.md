@@ -135,3 +135,10 @@ Para añadir una herramienta nueva: crea un archivo en `server/tools/` con `defi
 - Briefing automático de la mañana (agenda + correos) enviado a Telegram o al celular.
 - Palabra de activación "Jarvis" con un parlante en casa (Home Assistant Assist + wake word).
 - Voz premium (ElevenLabs) para el efecto completo.
+
+## Recordatorios, resumen de la mañana y Telegram
+
+- **Recordatorios**: "recuérdame a las 5 llamar al proveedor", "todos los lunes a las 8 recuérdame la nómina". Se guardan en `DATA_DIR/recordatorios.json`. Los personales llegan al celular por Telegram; los de la casa ("recuérdenle a todos…") suenan además en el panel, que los muestra bajo los temporizadores. El panel nunca muestra los que son solo del celular.
+- **Resumen de la mañana**: "mándame el resumen todos los días a las 6:30". A esa hora Jarvis arma agenda, clima, correos importantes y recordatorios del día y lo envía por Telegram.
+- **Telegram**: con `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` se le puede escribir o mandar notas de voz desde cualquier parte. Solo responde a los chats autorizados; a cualquier otro le dice una vez que es privado. Usa *long polling* (no hay que abrir puertos). Por Telegram no se abren cerraduras. Usa un bot exclusivo para Jarvis: si el mismo bot ya tiene un webhook (por ejemplo en n8n), no podrá recibir mensajes.
+

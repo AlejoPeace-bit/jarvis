@@ -74,6 +74,7 @@ export function homeAssistantTools() {
       async execute({ dominio, servicio, entity_id, datos, confirmado }, ctx = {}) {
         if (dominio === "lock" && servicio !== "lock") {
           if (ctx.role === "panel") return "ERROR: abrir la puerta no está permitido desde el panel de la casa. Se abre con la huella, el código o la app del celular.";
+          if (ctx.canal === "telegram") return "ERROR: abrir la puerta no está permitido por Telegram. Se abre con la huella, el código o desde la app de Jarvis.";
           if (confirmado !== true) return "ERROR: abrir una cerradura requiere confirmación explícita. Pregunta al usuario si de verdad quiere abrir la puerta y, si dice que sí, repite con confirmado: true.";
         }
         const ids = entity_id.split(",").map((s) => s.trim()).filter(Boolean);

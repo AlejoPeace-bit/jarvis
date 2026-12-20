@@ -57,6 +57,11 @@ small { font-size: .75em; font-weight: 400; }
 .timer.soon .t-left { color: var(--warn); }
 .timer.done { border-color: var(--err); animation: blinkbg 1s infinite; }
 .timer.done .t-left { color: var(--err); }
+.reminders { list-style: none; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.reminders[hidden] { display: none; }
+.reminders li { display: flex; gap: 10px; align-items: baseline; font-size: 16px; min-width: 0; }
+.reminders .r-when { color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.reminders .r-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .timer .t-x { position: absolute; top: 6px; right: 8px; background: none; border: none; color: var(--muted); font-size: 18px; cursor: pointer; }
 @keyframes blinkbg { 50% { background: rgba(255,107,107,.15); } }
 .empty { margin: 0; }

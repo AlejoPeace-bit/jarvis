@@ -76,6 +76,13 @@ export const config = {
   // YouTube (búsqueda de videos): clave gratis de la YouTube Data API v3
   youtubeKey: env.YOUTUBE_API_KEY || "",
 
+  // Telegram: bot propio de Jarvis (token de @BotFather) y los chats autorizados a hablarle (IDs separados por coma).
+  // Los recordatorios y el resumen de la mañana llegan al primero de la lista.
+  telegram: {
+    token: env.TELEGRAM_BOT_TOKEN || "",
+    chatIds: (env.TELEGRAM_CHAT_ID || "").split(",").map((s) => s.trim()).filter(Boolean),
+  },
+
   // Home Assistant
   homeAssistant: {
     url: (env.HA_URL || "").replace(/\/$/, ""),

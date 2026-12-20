@@ -48,6 +48,7 @@
       agenda: [{ titulo: "Visita de obra", inicio: "08:00", fin: "09:00", lugar: "Bodega" }, { titulo: "Reunión de planos", inicio: "10:30", fin: "11:30" }],
       lista: [{ id: "1", texto: "Leche", hecho: false }, { id: "2", texto: "Huevos", hecho: true }, { id: "3", texto: "Arroz", hecho: false }],
       temporizadores: [],
+      recordatorios: [{ id: "r1", texto: "Sacar la basura", cuando: Date.now() + 3 * 3600_000, repetir: "" }, { id: "r2", texto: "Regar las plantas", cuando: Date.now() + 20 * 3600_000, repetir: "semanal" }],
       espacios: [
         { id: "sala-cocina", nombre: "Sala - Cocina", foto: null, dispositivos: [
           { entity_id: "scene.cine", nombre: "Modo cine", dominio: "scene", estado: "" }, { entity_id: "scene.cena", nombre: "Cena", dominio: "scene", estado: "" },
@@ -98,6 +99,7 @@
         }
         if (path === "/api/lista") return { lista: data.lista };
         if (path === "/api/temporizador") return { temporizadores: [] };
+        if (path === "/api/recordatorios") return { recordatorios: data.recordatorios };
         throw new Error("En la demostración Jarvis no responde.");
       },
       cam(id) {
@@ -492,6 +494,8 @@
       if (!pending) setEspacios(panelData.espacios && !panelData.espacios.error ? panelData.espacios : []);
       timers = panelData.temporizadores || [];
       renderTimers();
+      reminders = panelData.recordatorios || [];
+      renderReminders();
       if (!busy && !listening && !DEMO) setState("", "Listo");
       ensureWakeWord();
     } catch (err) {
@@ -503,6 +507,7 @@
     try {
       if (que === "lista") renderShopping((await api("/api/lista", { accion: "ver" })).lista);
       else if (que === "temporizadores") { timers = (await api("/api/temporizador", {})).temporizadores; renderTimers(); }
+      else if (que === "recordatorios") { reminders = (await api("/api/recordatorios")).recordatorios; renderReminders(); }
     } catch {}
   }
   setInterval(refresh, 60_000);
@@ -581,17 +586,60 @@
       });
     } catch {}
   }
-  function ring(t) {
-    $("alarmTitle").textContent = `${t.nombre}: ¡listo!`;
+  let alarmOff = null;
+  function showAlarm(titulo, frase) {
+    $("alarmTitle").textContent = titulo;
     $("alarm").hidden = false;
     player.pause();
     beep();
     clearInterval(alarmTimer);
     alarmTimer = setInterval(beep, 1500);
-    speak(`Terminó el temporizador de ${t.nombre}.`);
-    setTimeout(stopAlarm, 90_000); // se calla solo a los 90 s si nadie lo apaga
+    speak(frase);
+    clearTimeout(alarmOff);
+    alarmOff = setTimeout(stopAlarm, 90_000); // se calla solo a los 90 s si nadie lo apaga
+  }
+  function ring(t) {
+    showAlarm(`${t.nombre}: ¡listo!`, `Terminó el temporizador de ${t.nombre}.`);
     api("/api/temporizador", { id: t.id }).then((r) => { timers = r.temporizadores; }).catch(() => {});
   }
+
+  // ---------- Recordatorios ----------
+  let reminders = [];
+  const REM_KEY = "panel_rem_rung";
+  const remRung = new Set((() => { try { return JSON.parse(localStorage.getItem(REM_KEY) || "[]"); } catch { return []; } })());
+  function renderReminders() {
+    const box = $("reminders");
+    const now = Date.now();
+    const next = reminders.filter((r) => r.cuando > now).slice(0, 3);
+    box.hidden = !next.length;
+    box.innerHTML = "";
+    const hoy = new Date().toDateString();
+    for (const r of next) {
+      const d = new Date(r.cuando);
+      const hora = d.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", hour12: false });
+      const dia = d.toDateString() === hoy ? "" : d.toLocaleDateString("es-CO", { weekday: "short" }) + " ";
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="r-when"></span><span class="r-text"></span>';
+      li.firstChild.textContent = "🔔 " + dia + hora;
+      li.lastChild.textContent = r.texto;
+      box.appendChild(li);
+    }
+  }
+  function checkReminders() {
+    const now = Date.now();
+    for (const r of reminders) {
+      for (const due of [r.cuando, r.ultimo]) {
+        if (!due || due > now || now - due > 10 * 60_000) continue;
+        const k = r.id + ":" + due;
+        if (remRung.has(k)) continue;
+        remRung.add(k);
+        try { localStorage.setItem(REM_KEY, JSON.stringify([...remRung].slice(-50))); } catch {}
+        showAlarm(r.texto, `Recordatorio: ${r.texto}.`);
+        renderReminders();
+      }
+    }
+  }
+  setInterval(checkReminders, 1000);
   function stopAlarm() {
     clearInterval(alarmTimer); alarmTimer = null;
     $("alarm").hidden = true;
