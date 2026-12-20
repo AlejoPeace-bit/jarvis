@@ -362,9 +362,13 @@ test("internet y fotos: pega el texto citado, devuelve fuentes, continúa pausas
     // Foto: viaja como imagen en el turno y en el historial queda solo una nota
     let visto;
     client = { messages: { create: async (req) => { visto = req.messages.at(-1).content; return { stop_reason: "end_turn", content: [{ type: "text", text: "Es una factura de ferretería por ochenta mil." }] }; } } };
-    await runAgent({ sessionId: "foto1", message: "anota este gasto", images: [{ mediaType: "image/jpeg", data: "QUJD" }, { mediaType: "application/pdf", data: "x" }] }, { client, toolset, system: "x" });
+    await runAgent({ sessionId: "foto1", message: "anota este gasto", images: [{ mediaType: "image/jpeg", data: "QUJD" }, { mediaType: "text/html", data: "x" }] }, { client, toolset, system: "x" });
     assert.deepEqual(visto.map((b) => b.type), ["image", "text"]);
     assert.equal(sessionStore.get("foto1")[0].content, "[El usuario envió una foto] anota este gasto");
+    // Un PDF viaja como documento
+    await runAgent({ sessionId: "pdf1", message: "registra esta cotización", images: [{ mediaType: "application/pdf", data: "JVBERg==" }] }, { client, toolset, system: "x" });
+    assert.deepEqual(visto.map((b) => b.type), ["document", "text"]);
+    assert.equal(sessionStore.get("pdf1")[0].content, "[El usuario envió un documento PDF] registra esta cotización");
 
     // Si la organización no tiene la búsqueda activa, se apaga sola y Jarvis sigue respondiendo
     const intentos = [];
@@ -459,5 +463,106 @@ test("bitácora de obra: empareja la obra, avisa si es nueva, abre y resuelve pe
     assert.match(await tool.execute({ accion: "consultar", obra: "torre norte" }, {}), /No hay ninguna obra parecida/);
   } finally {
     config.notion.token = ""; config.notion.bitacora = "";
+  }
+});
+
+test("cotizaciones: registra sin duplicar, lista las abiertas, actualiza y avisa las que llevan días quietas", async () => {
+  const { config } = await import("../server/config.js");
+  const C = await import("../server/tools/cotizaciones.js");
+  const { todayISO } = await import("../server/tools/time.js");
+  assert.equal(C.cotizacionesTools().length, 0);
+  config.notion.token = "secreto"; config.notion.cotizaciones = "dsC";
+  const hace = (n) => new Date(Date.parse(todayISO()) - n * 86_400_000).toISOString().slice(0, 10);
+  const pagina = (id, o) => ({ id, properties: {
+    "Cotización": { title: [{ plain_text: o.asunto }] }, Cliente: { rich_text: [{ plain_text: o.cliente }] }, Contacto: { rich_text: [] },
+    Estado: { select: { name: o.estado } }, Empresa: { select: o.empresa ? { name: o.empresa } : null }, Valor: { number: o.valor ?? null }, Canal: { select: { name: o.canal || "WhatsApp" } },
+    "Fecha solicitud": { date: o.solicitud ? { start: o.solicitud } : null }, "Fecha envío": { date: o.envio ? { start: o.envio } : null },
+    "Vigencia hasta": { date: null }, "Último seguimiento": { date: o.seguimiento ? { start: o.seguimiento } : null }, Notas: { rich_text: [] }, Ref: { rich_text: [] },
+  } });
+  const filas = [
+    pagina("c1", { cliente: "C.C. Central", asunto: "Canal y cubierta", estado: "Enviada", valor: 18500300, envio: hace(8), canal: "Correo" }),
+    pagina("c2", { cliente: "Arq. Laura Gil", asunto: "Cubierta bodega", estado: "Por cotizar", solicitud: hace(3) }),
+    pagina("c3", { cliente: "Marta Ríos", asunto: "Cubierta casa campestre", estado: "Enviada", envio: hace(2) }),
+    pagina("c4", { cliente: "C.C. Norte", asunto: "Membrana PVC", estado: "Enviada", envio: hace(200) }),
+  ];
+  const llamadas = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const ruta = url.replace("https://api.notion.com/v1", "");
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    llamadas.push({ metodo: opts.method, ruta, body });
+    return { ok: true, status: 200, json: async () => (ruta.endsWith("/query") ? { results: filas } : { id: "x" }) };
+  };
+  try {
+    const [tool] = C.cotizacionesTools({ fetchImpl });
+
+    const lista = await tool.execute({ accion: "consultar" });
+    assert.match(lista.split("\n")[0], /Laura Gil — Cubierta bodega · Por cotizar.*pedida hace 3 días/); // primero lo que se debe
+    assert.match(lista, /Central — Canal y cubierta · Enviada · \$18\.500\.300 · Correo, 8 días sin movimiento/);
+
+    // Laura ya estaba "Por cotizar": al enviarla se actualiza la misma fila (con o sin tilde en el nombre)
+    let r = await tool.execute({ accion: "registrar", cliente: "laura gil", asunto: "Cubierta bodega", valor: 12000000, vigencia_dias: 15 });
+    assert.match(r, /Actualicé la que ya estaba/);
+    const parche = llamadas.at(-1);
+    assert.equal(parche.ruta, "/pages/c2");
+    assert.equal(parche.body.properties.Estado.select.name, "Enviada");
+    assert.equal(parche.body.properties.Valor.number, 12000000);
+    assert.equal(parche.body.properties["Fecha envío"].date.start, todayISO());
+
+    r = await tool.execute({ accion: "registrar", cliente: "Colegio Los Pinos", asunto: "Impermeabilización terraza", estado: "Por cotizar" });
+    assert.match(r, /Registrada — Colegio Los Pinos/);
+    assert.equal(llamadas.at(-1).body.properties["Fecha solicitud"].date.start, todayISO());
+
+    r = await tool.execute({ accion: "actualizar", cliente: "marta", seguimiento_hoy: true });
+    assert.match(r, /Marta Ríos: Cubierta casa campestre · En seguimiento/);
+    r = await tool.execute({ accion: "actualizar", cliente: "norte", estado: "Perdida" });
+    assert.equal(llamadas.at(-1).body.properties.Estado.select.name, "Perdida");
+    assert.match(await tool.execute({ accion: "actualizar", cliente: "c.c." , estado: "Ganada" }), /Hay varias/);
+
+    assert.match(await tool.execute({ accion: "resumen" }), /Por cotizar: 1 .*Enviada: 3 \(\$18\.500\.300\).*no tienen valor registrado/);
+
+    // Aviso diario: lo que se debe hace 2+ días y lo enviado hace 5+; lo de ayer y lo muy viejo no; y no se repite al día siguiente
+    const aviso = await C.pendientesDeMover({}, Date.now(), { fetchImpl });
+    assert.deepEqual(aviso.ids.sort(), ["c1", "c2"]);
+    assert.match(aviso.texto, /Cotizaciones que debes:\n- Arq\. Laura Gil: Cubierta bodega \(pedida hace 3 días\)/);
+    assert.match(aviso.texto, /Enviadas sin movimiento:\n- C\.C\. Central: Canal y cubierta, \$18\.500\.300 \(8 días\)/);
+    const otra = await C.pendientesDeMover({ c1: Date.now() - 86_400_000, c2: Date.now() - 86_400_000 }, Date.now(), { fetchImpl });
+    assert.equal(otra.texto, "");
+  } finally {
+    config.notion.token = ""; config.notion.cotizaciones = "";
+  }
+});
+
+test("cotizaciones: las enviadas por correo se registran solas una sola vez, con valor y vigencia", async () => {
+  const { config } = await import("../server/config.js");
+  const C = await import("../server/tools/cotizaciones.js");
+  config.notion.token = "secreto"; config.notion.cotizaciones = "dsC";
+  const b64 = (t) => Buffer.from(t, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+  const cuerpo = "Señores\nCentro Comercial\n\nValor total de la propuesta: $18.500.300 (incluye AIU e IVA sobre la\nutilidad).\nTiempo de ejecución: 30 días hábiles.\nVigencia de la propuesta: 20 días calendario.";
+  const gmailApi = () => ({ users: { threads: {
+    list: async () => ({ data: { threads: [{ id: "hilo1" }, { id: "hilo2" }] } }),
+    get: async ({ id }) => ({ data: { messages: [{ internalDate: String(Date.parse("2026-10-23T14:41:07Z")), payload: {
+      headers: [{ name: "To", value: '"Operaciones Centro" <operaciones@centro.example>, otro@centro.example' }, { name: "Subject", value: "Cotización reemplazo de canal y cubierta – Empresa" }],
+      mimeType: "text/plain", body: { data: b64(cuerpo) } } }] } }),
+  } } });
+  const creadas = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url.endsWith("/query")) return { ok: true, status: 200, json: async () => ({ results: body.filter.rich_text.equals === "hilo2" ? [{ id: "ya", properties: {} }] : [] }) };
+    creadas.push(body);
+    return { ok: true, status: 200, json: async () => ({ id: "n" }) };
+  };
+  try {
+    const nuevas = await C.registrarDesdeCorreo(gmailApi, { fetchImpl });
+    assert.deepEqual(nuevas, ["reemplazo de canal y cubierta – Empresa"]);
+    assert.equal(creadas.length, 1); // hilo2 ya estaba en el tablero
+    const p = creadas[0].properties;
+    assert.equal(p.Cliente.rich_text[0].text.content, "Operaciones Centro");
+    assert.equal(p.Valor.number, 18500300);
+    assert.equal(p["Fecha envío"].date.start, "2026-10-23");
+    assert.equal(p["Vigencia hasta"].date.start, "2026-11-12");
+    assert.equal(p.Ref.rich_text[0].text.content, "hilo1");
+    assert.equal(p.Canal.select.name, "Correo");
+  } finally {
+    config.notion.token = ""; config.notion.cotizaciones = "";
   }
 });

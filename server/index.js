@@ -20,6 +20,9 @@ import { iniciarTelegram, enviar as enviarTelegram, telegramListo } from "./tele
 import { tickAvisos, eventosDeHoy } from "./avisos.js";
 import { crear as crearRecordatorio } from "./recordatorios.js";
 import { lluviaPorHora } from "./tools/clima.js";
+import { cotizacionesListas, registrarDesdeCorreo, pendientesDeMover } from "./tools/cotizaciones.js";
+import { horaLocal } from "./tools/time.js";
+import fs from "node:fs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
@@ -89,6 +92,7 @@ app.get("/api/health", requireAuth, (req, res) => {
     voz: sttAvailable(),
     telegram: telegramListo(),
     bitacora: toolset.status.bitacora,
+    cotizaciones: toolset.status.cotizaciones,
     herramientas: toolset.names,
   });
 });
@@ -293,6 +297,30 @@ function iniciarSegundoPlano() {
     if (!(googleAuth.isConfigured() && googleAuth.isConnected())) return;
     tickAvisos(Date.now(), { eventos: () => eventosDeHoy(googleAuth.calendarApi), lluviaPorHora, notificar: avisar }).catch((e) => console.warn("[avisos]", e.message));
   }, 60_000);
+  // Cotizaciones: una vez al día (después de las 8:00) se registran las enviadas por correo y se avisan las quietas
+  const ESTADO_COT = path.join(config.dataDir, "cotizaciones-estado.json");
+  setInterval(async () => {
+    if (!cotizacionesListas() || horaLocal(Date.now()) < "08:00") return;
+    let estado = { dia: "", avisadas: {} };
+    try { estado = { ...estado, ...JSON.parse(fs.readFileSync(ESTADO_COT, "utf8")) }; } catch {}
+    if (estado.dia === todayISO()) return;
+    estado.dia = todayISO();
+    fs.writeFileSync(ESTADO_COT, JSON.stringify(estado)); // primero se marca el día: si algo falla no se repite en bucle
+    try {
+      if (googleAuth.isConfigured() && googleAuth.isConnected()) {
+        const nuevas = await registrarDesdeCorreo(googleAuth.gmailApi);
+        if (nuevas.length) console.log(`[cotizaciones] registradas desde el correo: ${nuevas.join("; ")}`);
+      }
+      if (!telegramListo()) return;
+      const { texto, ids } = await pendientesDeMover(estado.avisadas);
+      if (!texto) return;
+      await enviarTelegram(texto);
+      for (const id of ids) estado.avisadas[id] = Date.now();
+      fs.writeFileSync(ESTADO_COT, JSON.stringify(estado));
+    } catch (e) {
+      console.warn("[cotizaciones]", e.message);
+    }
+  }, 10 * 60_000);
   iniciarTelegram({
     agente: runAgent,
     transcribir: sttAvailable() ? transcribe : null,

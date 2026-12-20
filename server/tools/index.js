@@ -13,6 +13,7 @@ import { finanzasTools } from "./finanzas.js";
 import { recordatorioTools } from "../recordatorios.js";
 import { avisosTools } from "../avisos.js";
 import { bitacoraTools } from "./bitacora.js";
+import { cotizacionesTools } from "./cotizaciones.js";
 import { isConfigured as googleConfigured, isConnected as googleConnected } from "../google.js";
 
 /**
@@ -33,7 +34,7 @@ export function buildToolset(role = "admin", { canal = "", images = [] } = {}) {
   let tools = [...timeTools, ...climaTools, ...memoryTools, ...listaTools, ...temporizadorTools, ...recordatorioTools];
   const google = googleConfigured() && googleConnected();
   if (google) tools.push(...calendarTools, ...gmailTools, ...finanzasTools(), ...avisosTools);
-  tools.push(...n8nTools(), ...homeAssistantTools(), ...mediaTools(), ...bitacoraTools());
+  tools.push(...n8nTools(), ...homeAssistantTools(), ...mediaTools(), ...bitacoraTools(), ...cotizacionesTools());
   if (role === "panel") tools = tools.filter((t) => PANEL_ALLOWED.has(t.definition.name));
 
   const byName = new Map(tools.map((t) => [t.definition.name, t]));
@@ -49,6 +50,7 @@ export function buildToolset(role = "admin", { canal = "", images = [] } = {}) {
       youtube: tools.some((t) => t.definition.name === "poner_video"),
       finanzas: tools.some((t) => t.definition.name === "gasto_del_mes"),
       bitacora: tools.some((t) => t.definition.name === "bitacora_obra"),
+      cotizaciones: tools.some((t) => t.definition.name === "cotizaciones"),
     },
     async execute(name, input) {
       const tool = byName.get(name);

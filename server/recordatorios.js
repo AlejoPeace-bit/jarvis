@@ -206,4 +206,4 @@ export const recordatorioTools = [
 ];
 
 export const PROMPT_RESUMEN =
-  "Prepara mi resumen de la mañana para leerlo en Telegram. Consulta la agenda de hoy, el clima, los correos importantes sin leer de las últimas 24 horas (ignora publicidad y boletines) y los recordatorios de hoy. Escribe un saludo corto y luego cada tema en una o dos líneas; si un tema no tiene novedades dilo en pocas palabras. Máximo doce líneas. No hagas preguntas ni ofrezcas nada al final.";
+  "Prepara mi resumen de la mañana para leerlo en Telegram. Consulta la agenda de hoy, el clima, los correos importantes sin leer de las últimas 24 horas (ignora publicidad y boletines), los recordatorios de hoy y, si tienes el tablero de cotizaciones, cuántas debes y cuántas enviadas siguen sin respuesta. Escribe un saludo corto y luego cada tema en una o dos líneas; si un tema no tiene novedades dilo en pocas palabras. Máximo doce líneas. No hagas preguntas ni ofrezcas nada al final.";

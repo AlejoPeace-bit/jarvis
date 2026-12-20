@@ -152,3 +152,12 @@ Para añadir una herramienta nueva: crea un archivo en `server/tools/` con `defi
 - **Bitácora de obra (Notion)**: "anota en la obra tal que falta impermeabilizar la terraza", "¿qué pendientes tengo en la bodega?", "ya se resolvió lo de la terraza". Cada nota queda en una base de Notion con obra, tipo (Observación, Pendiente, Avance, Compra, Seguridad, Acuerdo), fecha y, si se mandó, la foto. El nombre de la obra se empareja con las que ya existen; si no coincide con ninguna se crea y Jarvis lo avisa. Solo desde la app principal o Telegram, no desde el panel. Requiere `NOTION_TOKEN` y `NOTION_BITACORA_DS`.
 - **Avisos de agenda**: 30 minutos antes de cada cita con hora (configurable por voz: "avísame una hora antes") llega un aviso con el lugar y, si la cita es por fuera (tiene dirección o es una visita, obra, recorrido…), la probabilidad de lluvia a esa hora. Va por Telegram; si no está conectado, suena en el panel de la casa. Cada cita se avisa una sola vez.
 
+## Cotizaciones
+
+Tablero en Notion con las cotizaciones que se deben, las enviadas y cómo terminaron (campos: Cotización, Cliente, Contacto, Empresa, Estado, Valor, Canal, Fecha solicitud, Fecha envío, Vigencia hasta, Último seguimiento, Notas, Ref). Requiere `NOTION_TOKEN` y `NOTION_COTIZACIONES_DS`.
+
+- **Por voz o Telegram**: "Fulano me pidió cotización de una cubierta" (queda *Por cotizar*), "registra una cotización para el centro comercial por 29 millones", "¿a quién le debo cotización?", "marca la de tal como perdida", "ya le hice seguimiento a tal", "¿cuánto hay cotizado?". También se le puede mandar el PDF o una foto de la cotización y saca los datos.
+- **Automático**: una vez al día registra las cotizaciones enviadas por correo (asunto con "Cotización" y adjunto), con valor y vigencia si están en el cuerpo, sin duplicar.
+- **Avisos**: cada mañana manda por Telegram las que se deben hace 2 días o más y las enviadas sin movimiento hace `COTIZACION_SEGUIMIENTO_DIAS` (5) o más; cada una se recuerda como mucho una vez por semana y las de más de 90 días no se persiguen.
+- **Seguimiento**: "prepara el seguimiento de…" redacta el mensaje según el canal (correo formal o WhatsApp corto para copiar). Jarvis no envía WhatsApp ni manda correos sin aprobación.
+

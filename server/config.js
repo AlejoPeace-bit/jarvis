@@ -91,6 +91,9 @@ export const config = {
   notion: {
     token: env.NOTION_TOKEN || "",
     bitacora: (env.NOTION_BITACORA_DS || "").trim(),
+    cotizaciones: (env.NOTION_COTIZACIONES_DS || "").trim(),
+    // Días sin respuesta antes de recordar el seguimiento de una cotización
+    diasSeguimiento: Math.max(1, Number(env.COTIZACION_SEGUIMIENTO_DIAS) || 5),
   },
 
   // Home Assistant

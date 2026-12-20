@@ -90,13 +90,14 @@ export async function atender(msg, deps) {
     }
     // Foto (o imagen enviada como archivo): se le pasa al asistente junto con el texto que la acompañe
     const images = [];
-    const foto = msg.photo?.length ? msg.photo[msg.photo.length - 1] : /^image\/(jpeg|png|webp)$/.test(msg.document?.mime_type || "") ? msg.document : null;
+    const foto = msg.photo?.length ? msg.photo[msg.photo.length - 1] : /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(msg.document?.mime_type || "") ? msg.document : null;
+    if (msg.document && !foto) return responder("Ese tipo de archivo todavía no lo puedo abrir. Me sirven fotos y PDF.");
     if (foto) {
-      if (foto.file_size > 5 * 1024 * 1024) return responder("Esa imagen pesa demasiado. Mándala como foto normal, no como archivo.");
+      if (foto.file_size > 8 * 1024 * 1024) return responder("Ese archivo pesa demasiado (máximo 8 MB).");
       const datos = await descargar(foto.file_id, deps);
       images.push({ mediaType: msg.document?.mime_type || "image/jpeg", data: datos.toString("base64") });
     }
-    if (!texto && !images.length) return responder("Por ahora entiendo texto, notas de voz y fotos.");
+    if (!texto && !images.length) return responder("Por ahora entiendo texto, notas de voz, fotos y PDF.");
 
     tg("sendChatAction", { chat_id: chatId, action: "typing" }, deps).catch(() => {});
     const out = await deps.agente({ sessionId, message: texto.slice(0, 4000), role: "admin", canal: "telegram", ...(images.length ? { images } : {}) });

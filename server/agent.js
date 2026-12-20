@@ -26,6 +26,7 @@ const ACTION_LABELS = {
   casa_controlar: "Casa controlada",
   recordatorio: "Recordatorio",
   bitacora_obra: "Bitácora de obra",
+  cotizaciones: "Cotizaciones",
   avisos_agenda: "Avisos de agenda",
   resumen_diario: "Resumen de la mañana",
   recordar: "Guardado en memoria",
@@ -73,9 +74,10 @@ export function sinPensamiento(messages) {
   const limpio = (messages || []).map((m) => {
     if (!Array.isArray(m.content)) return m;
     if (m.role === "user") {
-      if (!m.content.some((b) => b.type === "image")) return m;
+      if (!m.content.some((b) => b.type === "image" || b.type === "document")) return m;
       const texto = m.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
-      return { ...m, content: `[El usuario envió una foto] ${texto}`.trim() };
+      const que = m.content.some((b) => b.type === "document") ? "un documento PDF" : "una foto";
+      return { ...m, content: `[El usuario envió ${que}] ${texto}`.trim() };
     }
     // Con búsqueda web el texto llega partido en trozos de una misma frase: se vuelven a unir
     const pegar = m.content.some((b) => SERVIDOR.has(b.type) || (b.type === "text" && b.citations?.length));
@@ -105,7 +107,11 @@ const herramientaWeb = () => ({
   max_uses: 3,
   user_location: { type: "approximate", city: config.weather.lugar, country: config.country, timezone: config.timezone },
 });
-const TIPOS_IMAGEN = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+const TIPOS_IMAGEN = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"]);
+const bloqueAdjunto = (f) =>
+  f.mediaType === "application/pdf"
+    ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data } }
+    : { type: "image", source: { type: "base64", media_type: f.mediaType, data: f.data } };
 
 /**
  * Procesa un mensaje del usuario y devuelve la respuesta final.
@@ -121,7 +127,7 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
   const entrada = {
     role: "user",
     content: fotos.length
-      ? [...fotos.map((f) => ({ type: "image", source: { type: "base64", media_type: f.mediaType, data: f.data } })), { type: "text", text: message || "Mira esta foto." }]
+      ? [...fotos.map(bloqueAdjunto), { type: "text", text: message || (fotos.some((f) => f.mediaType === "application/pdf") ? "Revisa este documento." : "Mira esta foto.") }]
       : message,
   };
   let messages = [...history, entrada];

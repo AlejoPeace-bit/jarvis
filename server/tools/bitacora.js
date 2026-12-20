@@ -9,11 +9,11 @@ const TIPOS = ["Observación", "Pendiente", "Avance", "Compra", "Seguridad", "Ac
 
 export const bitacoraLista = () => Boolean(config.notion.token && config.notion.bitacora);
 
-const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
-const corto = (s, n) => String(s || "").trim().slice(0, n);
-const texto = (s) => [{ type: "text", text: { content: corto(s, 1900) } }];
+export const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+export const corto = (s, n) => String(s || "").trim().slice(0, n);
+export const texto = (s) => [{ type: "text", text: { content: corto(s, 1900) } }];
 
-async function notion(metodo, ruta, cuerpo, deps = {}) {
+export async function notion(metodo, ruta, cuerpo, deps = {}) {
   const r = await (deps.fetchImpl || fetch)(`${API}${ruta}`, {
     method: metodo,
     headers: { Authorization: `Bearer ${config.notion.token}`, "Notion-Version": VERSION, "Content-Type": "application/json" },
@@ -24,7 +24,7 @@ async function notion(metodo, ruta, cuerpo, deps = {}) {
   if (!r.ok) {
     const e = new Error(
       r.status === 401 ? "El token de Notion no es válido."
-      : r.status === 404 ? "Notion no encuentra la bitácora: falta compartir la base con la integración de Jarvis."
+      : r.status === 404 ? "Notion no encuentra la base: falta compartirla con la integración de Jarvis."
       : data.message || `Notion respondió ${r.status}`,
     );
     e.status = r.status;
@@ -133,7 +133,7 @@ export function bitacoraTools(deps = {}) {
           if (detalle) properties.Detalle = { rich_text: texto(detalle) };
 
           let children, avisoFoto = "";
-          const foto = adjuntar_foto ? (ctx.images || [])[0] : null;
+          const foto = adjuntar_foto ? (ctx.images || []).find((f) => f.mediaType.startsWith("image/")) : null;
           if (adjuntar_foto && !foto) avisoFoto = " No había ninguna foto en este mensaje para adjuntar.";
           if (foto) {
             try { children = [await bloqueFoto(foto, deps)]; avisoFoto = " Con la foto adjunta."; }
