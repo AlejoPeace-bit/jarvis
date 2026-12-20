@@ -147,3 +147,8 @@ Para añadir una herramienta nueva: crea un archivo en `server/tools/` con `defi
 - **Búsqueda en internet**: Jarvis busca cuando la respuesta depende de información actual (noticias, precios, el dólar, horarios). Usa la herramienta de búsqueda de Anthropic, que se cobra aparte por búsqueda; `WEB_SEARCH=off` la apaga. Si la organización de Anthropic la tiene desactivada, Jarvis lo detecta y sigue funcionando sin ella. Las fuentes se muestran bajo la respuesta (app y panel) o como enlaces (Telegram).
 - **Fotos**: desde la app principal (botón de cámara) o por Telegram se le puede mandar una foto: una factura para anotar el gasto, la nevera para una receta, una obra para dejar una observación. La foto se reduce en el celular antes de subir y no se guarda en el historial. El panel de la casa no recibe fotos.
 
+## Bitácora de obra y avisos de agenda
+
+- **Bitácora de obra (Notion)**: "anota en la obra tal que falta impermeabilizar la terraza", "¿qué pendientes tengo en la bodega?", "ya se resolvió lo de la terraza". Cada nota queda en una base de Notion con obra, tipo (Observación, Pendiente, Avance, Compra, Seguridad, Acuerdo), fecha y, si se mandó, la foto. El nombre de la obra se empareja con las que ya existen; si no coincide con ninguna se crea y Jarvis lo avisa. Solo desde la app principal o Telegram, no desde el panel. Requiere `NOTION_TOKEN` y `NOTION_BITACORA_DS`.
+- **Avisos de agenda**: 30 minutos antes de cada cita con hora (configurable por voz: "avísame una hora antes") llega un aviso con el lugar y, si la cita es por fuera (tiene dirección o es una visita, obra, recorrido…), la probabilidad de lluvia a esa hora. Va por Telegram; si no está conectado, suena en el panel de la casa. Cada cita se avisa una sola vez.
+

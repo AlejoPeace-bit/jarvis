@@ -57,6 +57,8 @@ export function tzOffset(ms = Date.now(), tz = config.timezone) {
     .formatToParts(new Date(ms)).find((p) => p.type === "timeZoneName")?.value.replace("GMT", "");
   return v || "+00:00";
 }
+/** "YYYY-MM-DD" local de un instante. */
+export const fechaLocal = (ms, tz = config.timezone) => partes(ms, tz).fecha;
 /** "HH:MM" local de un instante. */
 export const horaLocal = (ms, tz = config.timezone) => partes(ms, tz).hora;
 /** Texto corto para leer: "hoy a las 17:00", "mañana a las 06:30", "lun 21 dic, 09:00". */

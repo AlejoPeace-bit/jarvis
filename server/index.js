@@ -17,6 +17,9 @@ import { calendarTools } from "./tools/calendar.js";
 import { todayISO } from "./tools/time.js";
 import { paraPanel as recordatoriosPanel, tick as tickRecordatorios, PROMPT_RESUMEN } from "./recordatorios.js";
 import { iniciarTelegram, enviar as enviarTelegram, telegramListo } from "./telegram.js";
+import { tickAvisos, eventosDeHoy } from "./avisos.js";
+import { crear as crearRecordatorio } from "./recordatorios.js";
+import { lluviaPorHora } from "./tools/clima.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
@@ -85,6 +88,7 @@ app.get("/api/health", requireAuth, (req, res) => {
     youtube: toolset.status.youtube,
     voz: sttAvailable(),
     telegram: telegramListo(),
+    bitacora: toolset.status.bitacora,
     herramientas: toolset.names,
   });
 });
@@ -280,6 +284,15 @@ function iniciarSegundoPlano() {
     return out.reply;
   };
   setInterval(() => tickRecordatorios(Date.now(), { notificar, resumir }).catch((e) => console.warn("[recordatorios]", e.message)), 15_000);
+  // Avisos antes de cada cita: al celular si hay Telegram; si no, suenan en el panel de la casa
+  const avisar = (texto) =>
+    telegramListo()
+      ? enviarTelegram(texto)
+      : Promise.resolve(crearRecordatorio({ texto: texto.replace(/^📅\s*/, "").split("\n")[0], cuando: Date.now(), destino: "panel" }));
+  setInterval(() => {
+    if (!(googleAuth.isConfigured() && googleAuth.isConnected())) return;
+    tickAvisos(Date.now(), { eventos: () => eventosDeHoy(googleAuth.calendarApi), lluviaPorHora, notificar: avisar }).catch((e) => console.warn("[avisos]", e.message));
+  }, 60_000);
   iniciarTelegram({
     agente: runAgent,
     transcribir: sttAvailable() ? transcribe : null,

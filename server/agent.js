@@ -25,6 +25,8 @@ const ACTION_LABELS = {
   casa_estado: "Casa consultada",
   casa_controlar: "Casa controlada",
   recordatorio: "Recordatorio",
+  bitacora_obra: "Bitácora de obra",
+  avisos_agenda: "Avisos de agenda",
   resumen_diario: "Resumen de la mañana",
   recordar: "Guardado en memoria",
   olvidar: "Memoria actualizada",
@@ -111,11 +113,11 @@ const TIPOS_IMAGEN = new Set(["image/jpeg", "image/png", "image/webp", "image/gi
  */
 export async function runAgent({ sessionId, message, role = "admin", canal = "", images = [] }, deps = {}) {
   const client = deps.client || getClient();
-  const toolset = deps.toolset || buildToolset(role, { canal });
+  const fotos = (images || []).filter((f) => TIPOS_IMAGEN.has(f?.mediaType) && f.data).slice(0, 3);
+  const toolset = deps.toolset || buildToolset(role, { canal, images: fotos });
   const system = deps.system || buildSystemPrompt(toolset);
 
   const history = sinPensamiento(sessionStore.get(sessionId));
-  const fotos = (images || []).filter((f) => TIPOS_IMAGEN.has(f?.mediaType) && f.data).slice(0, 3);
   const entrada = {
     role: "user",
     content: fotos.length

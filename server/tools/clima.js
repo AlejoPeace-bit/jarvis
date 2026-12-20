@@ -59,3 +59,18 @@ export const climaTools = [
     },
   },
 ];
+
+// Probabilidad de lluvia por hora (hoy y mañana), para los avisos de agenda. Clave: "YYYY-MM-DDTHH".
+let cacheHoras = { at: 0, data: null };
+export async function lluviaPorHora() {
+  if (cacheHoras.data && Date.now() - cacheHoras.at < 30 * 60_000) return cacheHoras.data;
+  const { lat, lon } = config.weather;
+  const q = new URLSearchParams({ latitude: String(lat), longitude: String(lon), timezone: config.timezone, hourly: "precipitation_probability", forecast_days: "2" });
+  const res = await fetch(`https://api.open-meteo.com/v1/forecast?${q}`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`Open-Meteo respondió ${res.status}`);
+  const j = await res.json();
+  const data = {};
+  (j.hourly?.time || []).forEach((t, i) => { data[t.slice(0, 13)] = j.hourly.precipitation_probability?.[i]; });
+  cacheHoras = { at: Date.now(), data };
+  return data;
+}

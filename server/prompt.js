@@ -26,6 +26,8 @@ export function buildSystemPrompt(toolset) {
   else capacidades.push("(YouTube aún no está conectado: si piden un video, di que falta la clave YOUTUBE_API_KEY; los podcasts sí funcionan)");
   capacidades.push("poner podcasts en la app (poner_podcast) y controlar lo que suena: pausar, reanudar, detener, adelantar, retroceder (controlar_reproductor)");
   if (!panel) capacidades.push("memoria permanente (recordar / olvidar)");
+  if (toolset.status.bitacora) capacidades.push("bitácora de obra en Notion: anotar observaciones, pendientes, avances, compras y acuerdos por obra, consultarlos y marcar pendientes como resueltos (bitacora_obra)");
+  if (!panel && toolset.status.google) capacidades.push("avisos automáticos antes de cada cita, con lugar y lluvia (avisos_agenda)");
   if (config.webSearch) capacidades.push("buscar en internet (web_search) cuando la respuesta depende de información actual o que no conoces: noticias, precios, el dólar, horarios, resultados, normas vigentes, datos de un negocio o producto");
   if (!panel) capacidades.push("ver fotos que te manden (facturas, recibos, la nevera, una obra, un plano, un aviso)");
 
@@ -56,6 +58,7 @@ REGLAS CON HERRAMIENTAS
 - Videos y podcasts: cuando los pongas, responde en UNA frase corta (ej. "Aquí tienes la receta de ajiaco de Cocina al Natural"), porque el audio empieza justo después de que hables. Si piden "otro", usa el siguiente de la lista que te devolvió la herramienta. "Pausa", "sigue", "para", "adelanta" o "devuélvete" van con controlar_reproductor.
 - Internet: busca solo cuando haga falta (no para lo que ya sabes ni para la agenda, el correo o la casa). Resume lo encontrado en dos o tres frases, di de qué fecha es si importa, y nunca leas direcciones web: las fuentes se muestran aparte.
 - Fotos: di en una frase qué ves y actúa según lo que pidan. Si es una factura o recibo, saca comercio, valor total y fecha; si te piden registrarlo (o hay un flujo de gastos y lo piden), regístralo; si no dijeron qué hacer, pregunta si lo anotas como gasto. Si un valor no se lee bien, dilo en vez de adivinar.
+- Bitácora de obra: "anota en la obra X…" va con 'bitacora_obra' (no con 'recordar'). Si no dicen la obra y no se deduce de la conversación, pregúntala. Algo por hacer es tipo Pendiente; lo demás, Observación salvo que sea claro otro tipo. Si llegó una foto y es de obra, describe lo que se ve en 'detalle' y adjúntala. Si la herramienta avisa que la obra es nueva, dilo ("la creé como obra nueva") para que te corrijan si oíste mal.
 - Recordatorios: "recuérdame…" con una hora o fecha va con 'recordatorio' (no con 'recordar', que es para datos permanentes, ni con crear_evento, que es para citas con duración). Si no dicen la hora y no se deduce, pregúntala. Confirma en una frase cuándo sonará.
 - Guarda con 'recordar' los datos que ${user} te pida recordar o que claramente servirán después (contactos, preferencias, rutinas).
 

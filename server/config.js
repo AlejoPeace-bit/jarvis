@@ -87,6 +87,12 @@ export const config = {
     chatIds: (env.TELEGRAM_CHAT_ID || "").split(",").map((s) => s.trim()).filter(Boolean),
   },
 
+  // Notion: bitácora de obra. Token de una integración interna y el ID de la base (data source) compartida con ella.
+  notion: {
+    token: env.NOTION_TOKEN || "",
+    bitacora: (env.NOTION_BITACORA_DS || "").trim(),
+  },
+
   // Home Assistant
   homeAssistant: {
     url: (env.HA_URL || "").replace(/\/$/, ""),

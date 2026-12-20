@@ -380,3 +380,84 @@ test("internet y fotos: pega el texto citado, devuelve fuentes, continúa pausas
     config.webSearch = false;
   }
 });
+
+test("avisos de agenda: avisa una sola vez, con lugar y lluvia solo en citas por fuera", async () => {
+  const A = await import("../server/avisos.js");
+  const { fechaLocal, horaLocal } = await import("../server/tools/time.js");
+  const ahora = Date.now();
+  const visita = { id: "e1", titulo: "Visita de obra", inicio: ahora + 20 * 60_000, lugar: "Calle 10 # 5-20" };
+  const llamada = { id: "e2", titulo: "Llamada con el contador", inicio: ahora + 25 * 60_000, lugar: "" };
+  const tarde = { id: "e3", titulo: "Almuerzo", inicio: ahora + 3 * 3600_000, lugar: "Restaurante" };
+  const horas = { [`${fechaLocal(visita.inicio)}T${horaLocal(visita.inicio).slice(0, 2)}`]: 70, [`${fechaLocal(llamada.inicio)}T${horaLocal(llamada.inicio).slice(0, 2)}`]: 70 };
+  const enviados = [];
+  const deps = { eventos: async () => [visita, llamada, tarde], lluviaPorHora: async () => horas, notificar: async (t) => enviados.push(t) };
+
+  await A.tickAvisos(ahora, deps);
+  assert.equal(enviados.length, 2);
+  assert.match(enviados[0], /En 20 min: Visita de obra/);
+  assert.match(enviados[0], /Calle 10/);
+  assert.match(enviados[0], /lluvia a esa hora: 70%/);
+  assert.ok(!/lluvia/.test(enviados[1])); // una llamada no necesita aviso de lluvia
+  await A.tickAvisos(ahora + 60_000, deps);
+  assert.equal(enviados.length, 2); // no repite
+
+  const tool = A.avisosTools[0];
+  assert.match(await tool.execute({ accion: "configurar", minutos_antes: 500 }), /180 minutos/);
+  assert.match(await tool.execute({ accion: "configurar", activo: false }), /desactivados/);
+  await A.tickAvisos(ahora + 2.9 * 3600_000, deps);
+  assert.equal(enviados.length, 2); // desactivados: no avisa el almuerzo
+  A.configurarAvisos({ activo: true, minutos: 30 });
+});
+
+test("bitácora de obra: empareja la obra, avisa si es nueva, abre y resuelve pendientes y adjunta la foto", async () => {
+  const { config } = await import("../server/config.js");
+  const B = await import("../server/tools/bitacora.js");
+  assert.equal(B.bitacoraTools().length, 0); // sin configurar no aparece
+  config.notion.token = "secreto"; config.notion.bitacora = "ds1";
+  try {
+    assert.equal(B.emparejarObra("la bodega incb", ["General", "Bodega INCB", "Casa 19"]), "Bodega INCB");
+    assert.equal(B.emparejarObra("casa diecinueve", ["General", "Casa 19"]), null);
+
+    const llamadas = [];
+    const filas = [{ id: "p1", properties: { Nota: { title: [{ plain_text: "Impermeabilizar la terraza" }] }, Obra: { select: { name: "Casa 19" } }, Tipo: { select: { name: "Pendiente" } }, Estado: { select: { name: "Abierto" } }, Fecha: { date: { start: "2026-12-18" } }, Detalle: { rich_text: [] } } }];
+    const fetchImpl = async (url, opts = {}) => {
+      const ruta = url.replace("https://api.notion.com/v1", "");
+      const body = typeof opts.body === "string" ? JSON.parse(opts.body) : opts.body;
+      llamadas.push({ metodo: opts.method, ruta, body, auth: opts.headers.Authorization });
+      const ok = (data) => ({ ok: true, status: 200, json: async () => data });
+      if (opts.method === "GET") return ok({ properties: { Obra: { select: { options: [{ name: "General" }, { name: "Casa 19" }] } } } });
+      if (ruta.endsWith("/query") && opts.method === "POST") return { ok: false, status: 405, json: async () => ({ message: "método no permitido" }) };
+      if (ruta.endsWith("/query")) return ok({ results: filas });
+      if (ruta === "/file_uploads") return ok({ id: "up1" });
+      return ok({ id: "nuevo" });
+    };
+    const [tool] = B.bitacoraTools({ fetchImpl });
+
+    // Obra existente dicha de otra forma + foto adjunta
+    let r = await tool.execute({ accion: "anotar", obra: "la casa 19", nota: "Fisura en el muro del patio", tipo: "Pendiente", adjuntar_foto: true }, { canal: "telegram", images: [{ mediaType: "image/jpeg", data: "QUJD" }] });
+    assert.match(r, /Casa 19 · Pendiente: Fisura en el muro del patio\. Con la foto adjunta\.$/);
+    const pagina = llamadas.find((l) => l.ruta === "/pages").body;
+    assert.deepEqual(pagina.parent, { type: "data_source_id", data_source_id: "ds1" });
+    assert.equal(pagina.properties.Obra.select.name, "Casa 19");
+    assert.equal(pagina.properties.Estado.select.name, "Abierto");
+    assert.equal(pagina.properties.Origen.select.name, "Telegram");
+    assert.equal(pagina.children[0].image.file_upload.id, "up1");
+    assert.ok(llamadas.every((l) => l.auth === "Bearer secreto"));
+
+    // Obra que no existe: se crea y se avisa
+    r = await tool.execute({ accion: "anotar", obra: "Edificio Altos", nota: "Llegó el acero" }, {});
+    assert.match(r, /obra NUEVA/);
+
+    // Consultar (cae a PATCH si POST no existe) y resolver
+    r = await tool.execute({ accion: "consultar", obra: "casa 19", solo_abiertos: true }, {});
+    assert.match(r, /2026-12-18 · Casa 19 · Pendiente \(Abierto\): Impermeabilizar la terraza/);
+    r = await tool.execute({ accion: "resolver", nota: "terraza" }, {});
+    assert.match(r, /Marcado como resuelto — Casa 19/);
+    const parche = llamadas.find((l) => l.ruta === "/pages/p1");
+    assert.equal(parche.metodo, "PATCH");
+    assert.equal(parche.body.properties.Estado.select.name, "Resuelto");
+    assert.match(await tool.execute({ accion: "consultar", obra: "torre norte" }, {}), /No hay ninguna obra parecida/);
+  } finally {
+    config.notion.token = ""; config.notion.bitacora = "";
+  }
+});
