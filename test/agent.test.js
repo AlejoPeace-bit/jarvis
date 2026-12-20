@@ -212,3 +212,28 @@ test("voz: descarta silencio, frases fantasma y eco dudoso, pero conserva órden
   assert.equal(limpiar({ segments: [{ text: " Anota un gasto", avg_logprob: -0.2 }, { text: " de cincuenta mil.", avg_logprob: -0.3 }] }, ctx).text, "Anota un gasto de cincuenta mil.");
   assert.equal(limpiar({ text: "Hola Jarvis" }, ctx).text, "Hola Jarvis");
 });
+
+test("historial: no guarda bloques de razonamiento y se recupera si el historial quedó inservible", async () => {
+  const { sinPensamiento } = await import("../server/agent.js");
+  const { sessionStore } = await import("../server/memory.js");
+  const toolset = { definitions: [], execute: async () => ({ content: "ok" }) };
+
+  // 1) El razonamiento no queda en el historial
+  let client = { messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "thinking", thinking: "…", signature: "firma" }, { type: "text", text: "Listo." }] }) } };
+  await runAgent({ sessionId: "th1", message: "hola" }, { client, toolset, system: "x" });
+  assert.ok(!JSON.stringify(sessionStore.get("th1")).includes("firma"));
+  assert.deepEqual(sinPensamiento([{ role: "assistant", content: [{ type: "thinking", thinking: "a", signature: "b" }] }])[0].content, [{ type: "text", text: "…" }]);
+
+  // 2) Si el historial guardado provoca un error 400, se descarta y se responde igual
+  sessionStore.set("th2", [{ role: "user", content: "antes" }, { role: "assistant", content: [{ type: "text", text: "viejo" }] }]);
+  const vistos = [];
+  client = { messages: { create: async ({ messages }) => {
+    vistos.push(messages.length);
+    if (messages.length > 1) throw Object.assign(new Error("400 invalid_request_error"), { status: 400 });
+    return { stop_reason: "end_turn", content: [{ type: "text", text: "Aquí estoy." }] };
+  } } };
+  const out = await runAgent({ sessionId: "th2", message: "receta de carne" }, { client, toolset, system: "x" });
+  assert.equal(out.reply, "Aquí estoy.");
+  assert.deepEqual(vistos, [3, 1]);
+  assert.equal(sessionStore.get("th2").length, 2);
+});

@@ -44,6 +44,16 @@ function textOf(content) {
     .trim();
 }
 
+// Los bloques de razonamiento solo valen dentro del turno en curso (y van firmados para la clave que los creó):
+// no se guardan en el historial.
+export function sinPensamiento(messages) {
+  return (messages || []).map((m) => {
+    if (m.role !== "assistant" || !Array.isArray(m.content)) return m;
+    const content = m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+    return { ...m, content: content.length ? content : [{ type: "text", text: "…" }] };
+  });
+}
+
 /**
  * Procesa un mensaje del usuario y devuelve la respuesta final.
  * `deps` permite inyectar cliente/herramientas en pruebas.
@@ -53,20 +63,31 @@ export async function runAgent({ sessionId, message, role = "admin" }, deps = {}
   const toolset = deps.toolset || buildToolset(role);
   const system = deps.system || buildSystemPrompt(toolset);
 
-  const history = sessionStore.get(sessionId);
-  const messages = [...history, { role: "user", content: message }];
+  const history = sinPensamiento(sessionStore.get(sessionId));
+  let messages = [...history, { role: "user", content: message }];
   const actions = [];
   let media = null; // último video/audio/control pedido: lo ejecuta la app
   let finalText = "";
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const response = await client.messages.create({
+    const pedir = () => client.messages.create({
       model: config.model,
       max_tokens: config.maxTokens,
       system,
       tools: toolset.definitions,
       messages,
     });
+    let response;
+    try {
+      response = await pedir();
+    } catch (err) {
+      // Si el historial guardado quedó inservible (p. ej. tras cambiar de clave), se descarta y se reintenta una vez
+      const historialMalo = i === 0 && history.length && (err?.status === 400 || /invalid_request/i.test(String(err?.message)));
+      if (!historialMalo) throw err;
+      console.warn("[agente] historial descartado:", err?.error?.error?.message || err?.message);
+      messages = [{ role: "user", content: message }];
+      response = await pedir();
+    }
 
     messages.push({ role: "assistant", content: response.content });
 
@@ -103,7 +124,7 @@ export async function runAgent({ sessionId, message, role = "admin" }, deps = {}
   if (last.role === "user" && Array.isArray(last.content)) {
     messages.push({ role: "assistant", content: [{ type: "text", text: finalText }] });
   }
-  sessionStore.set(sessionId, messages);
+  sessionStore.set(sessionId, sinPensamiento(messages));
 
   return { reply: finalText, actions, media };
 }
