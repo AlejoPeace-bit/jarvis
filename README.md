@@ -142,3 +142,8 @@ Para añadir una herramienta nueva: crea un archivo en `server/tools/` con `defi
 - **Resumen de la mañana**: "mándame el resumen todos los días a las 6:30". A esa hora Jarvis arma agenda, clima, correos importantes y recordatorios del día y lo envía por Telegram.
 - **Telegram**: con `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` se le puede escribir o mandar notas de voz desde cualquier parte. Solo responde a los chats autorizados; a cualquier otro le dice una vez que es privado. Usa *long polling* (no hay que abrir puertos). Por Telegram no se abren cerraduras. Usa un bot exclusivo para Jarvis: si el mismo bot ya tiene un webhook (por ejemplo en n8n), no podrá recibir mensajes.
 
+## Internet y fotos
+
+- **Búsqueda en internet**: Jarvis busca cuando la respuesta depende de información actual (noticias, precios, el dólar, horarios). Usa la herramienta de búsqueda de Anthropic, que se cobra aparte por búsqueda; `WEB_SEARCH=off` la apaga. Si la organización de Anthropic la tiene desactivada, Jarvis lo detecta y sigue funcionando sin ella. Las fuentes se muestran bajo la respuesta (app y panel) o como enlaces (Telegram).
+- **Fotos**: desde la app principal (botón de cámara) o por Telegram se le puede mandar una foto: una factura para anotar el gasto, la nevera para una receta, una obra para dejar una observación. La foto se reduce en el celular antes de subir y no se guarda en el historial. El panel de la casa no recibe fotos.
+

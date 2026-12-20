@@ -32,10 +32,14 @@
     orb.className = "orb" + (state ? " " + state : "");
     if (text !== undefined) statusEl.textContent = text;
   };
-  const showTranscript = (user, bot) => {
+  const showTranscript = (user, bot, fuentes) => {
     transcript.innerHTML = "";
     if (user) { const u = document.createElement("span"); u.className = "u"; u.textContent = "“" + user + "”  "; transcript.appendChild(u); }
     if (bot) transcript.appendChild(document.createTextNode(bot));
+    const src = $("sources");
+    const hosts = [...new Set((fuentes || []).map((f) => { try { return new URL(f.url).hostname.replace(/^www\./, ""); } catch { return ""; } }).filter(Boolean))];
+    src.hidden = !hosts.length;
+    src.textContent = hosts.length ? "Fuentes: " + hosts.join(" · ") : "";
   };
 
   // ---------- Modo demostración (panel.html?demo): datos de ejemplo, no toca nada real ----------
@@ -658,7 +662,7 @@
     setState("thinking", "Pensando…");
     try {
       const data = await api("/api/chat", { message: text, sessionId: store.sessionId });
-      showTranscript(text, data.reply);
+      showTranscript(text, data.reply, data.fuentes);
       const media = data.media || null;
       const after = () => {
         if (media) applyMedia(media);

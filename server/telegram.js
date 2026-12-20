@@ -44,9 +44,9 @@ export async function enviar(texto, chatId, deps = {}) {
 
 async function descargar(fileId, deps = {}) {
   const f = await tg("getFile", { file_id: fileId }, deps);
-  if (f.file_size > 15 * 1024 * 1024) throw new Error("El audio es demasiado largo.");
+  if (f.file_size > 15 * 1024 * 1024) throw new Error("El archivo es demasiado grande.");
   const r = await (deps.fetchImpl || fetch)(`${API}/file/bot${config.telegram.token}/${f.file_path}`, { signal: AbortSignal.timeout(30_000) });
-  if (!r.ok) throw new Error("No pude descargar el audio.");
+  if (!r.ok) throw new Error("No pude descargar el archivo.");
   return Buffer.from(await r.arrayBuffer());
 }
 
@@ -88,11 +88,20 @@ export async function atender(msg, deps) {
       if (!texto) return responder("No alcancé a entender el audio. ¿Me lo repites?");
       await responder(`🎙 ${texto}`);
     }
-    if (!texto) return responder(msg.photo ? "Todavía no puedo ver fotos por aquí. Cuéntame qué necesitas." : "Por ahora entiendo texto y notas de voz.");
+    // Foto (o imagen enviada como archivo): se le pasa al asistente junto con el texto que la acompañe
+    const images = [];
+    const foto = msg.photo?.length ? msg.photo[msg.photo.length - 1] : /^image\/(jpeg|png|webp)$/.test(msg.document?.mime_type || "") ? msg.document : null;
+    if (foto) {
+      if (foto.file_size > 5 * 1024 * 1024) return responder("Esa imagen pesa demasiado. Mándala como foto normal, no como archivo.");
+      const datos = await descargar(foto.file_id, deps);
+      images.push({ mediaType: msg.document?.mime_type || "image/jpeg", data: datos.toString("base64") });
+    }
+    if (!texto && !images.length) return responder("Por ahora entiendo texto, notas de voz y fotos.");
 
     tg("sendChatAction", { chat_id: chatId, action: "typing" }, deps).catch(() => {});
-    const out = await deps.agente({ sessionId, message: texto.slice(0, 4000), role: "admin", canal: "telegram" });
+    const out = await deps.agente({ sessionId, message: texto.slice(0, 4000), role: "admin", canal: "telegram", ...(images.length ? { images } : {}) });
     let respuesta = out.reply || "Hecho.";
+    if (out.fuentes?.length) respuesta += "\n\nFuentes:\n" + out.fuentes.map((f) => `- ${f.titulo}: ${f.url}`).join("\n");
     if (out.media?.tipo === "youtube") respuesta += `\nhttps://youtu.be/${out.media.id}`;
     else if (out.media?.tipo === "audio" && out.media.url) respuesta += `\n${out.media.url}`;
     await responder(respuesta);

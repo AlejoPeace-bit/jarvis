@@ -38,47 +38,115 @@ const ACTION_LABELS = {
   controlar_reproductor: "Reproductor",
 };
 
+const SERVIDOR = new Set(["server_tool_use", "web_search_tool_result"]);
+
 function textOf(content) {
-  return (content || [])
+  const bloques = content || [];
+  // Con búsqueda web el texto llega partido en trozos (uno por cita): se pegan sin saltos
+  const pegado = bloques.some((b) => SERVIDOR.has(b.type) || (b.type === "text" && b.citations?.length));
+  return bloques
     .filter((b) => b.type === "text")
     .map((b) => b.text)
-    .join("\n")
+    .join(pegado ? "" : "\n")
     .trim();
 }
 
-// Los bloques de razonamiento solo valen dentro del turno en curso (y van firmados para la clave que los creó):
-// no se guardan en el historial.
-export function sinPensamiento(messages) {
-  return (messages || []).map((m) => {
-    if (m.role !== "assistant" || !Array.isArray(m.content)) return m;
-    const content = m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
-    return { ...m, content: content.length ? content : [{ type: "text", text: "…" }] };
-  });
+/** Fuentes citadas en una respuesta con búsqueda web (sin repetir, máximo 3). */
+function fuentesDe(content) {
+  const vistas = new Map();
+  for (const b of content || []) {
+    for (const c of (b.type === "text" && b.citations) || []) {
+      if (c.url && !vistas.has(c.url)) vistas.set(c.url, { titulo: c.title || c.url, url: c.url });
+    }
+  }
+  return [...vistas.values()].slice(0, 3);
 }
+
+/**
+ * Deja el historial en lo que vale la pena guardar: lo dicho y las herramientas propias.
+ * Se quitan los bloques de razonamiento (van firmados para el turno que los creó), los resultados de la
+ * búsqueda web (pesan mucho y solo sirven dentro del turno) y las fotos (se cambian por una nota).
+ */
+export function sinPensamiento(messages) {
+  const limpio = (messages || []).map((m) => {
+    if (!Array.isArray(m.content)) return m;
+    if (m.role === "user") {
+      if (!m.content.some((b) => b.type === "image")) return m;
+      const texto = m.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+      return { ...m, content: `[El usuario envió una foto] ${texto}`.trim() };
+    }
+    // Con búsqueda web el texto llega partido en trozos de una misma frase: se vuelven a unir
+    const pegar = m.content.some((b) => SERVIDOR.has(b.type) || (b.type === "text" && b.citations?.length));
+    const content = [];
+    for (const b of m.content) {
+      if (b.type === "thinking" || b.type === "redacted_thinking" || SERVIDOR.has(b.type)) continue;
+      if (b.type !== "text") { content.push(b); continue; }
+      const previo = content[content.length - 1];
+      if (pegar && previo?.type === "text") previo.text += b.text;
+      else content.push({ type: "text", text: b.text });
+    }
+    return { ...m, content };
+  });
+  // Un mensaje del asistente que quedó vacío sobra si el siguiente también es suyo; si no, se deja una marca
+  return limpio
+    .filter((m, i) => !(m.role === "assistant" && Array.isArray(m.content) && !m.content.length && limpio[i + 1]?.role === "assistant"))
+    .map((m) => (m.role === "assistant" && Array.isArray(m.content) && !m.content.length ? { ...m, content: [{ type: "text", text: "…" }] } : m));
+}
+
+// Búsqueda en internet: la hace el propio servicio de Anthropic. Si la organización la tiene desactivada,
+// se apaga sola para no tumbar el resto de Jarvis.
+let webDisponible = true;
+const webActiva = () => config.webSearch && webDisponible;
+const herramientaWeb = () => ({
+  type: "web_search_20250305",
+  name: "web_search",
+  max_uses: 3,
+  user_location: { type: "approximate", city: config.weather.lugar, country: config.country, timezone: config.timezone },
+});
+const TIPOS_IMAGEN = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 /**
  * Procesa un mensaje del usuario y devuelve la respuesta final.
  * `deps` permite inyectar cliente/herramientas en pruebas.
  */
-export async function runAgent({ sessionId, message, role = "admin", canal = "" }, deps = {}) {
+export async function runAgent({ sessionId, message, role = "admin", canal = "", images = [] }, deps = {}) {
   const client = deps.client || getClient();
   const toolset = deps.toolset || buildToolset(role, { canal });
   const system = deps.system || buildSystemPrompt(toolset);
 
   const history = sinPensamiento(sessionStore.get(sessionId));
-  let messages = [...history, { role: "user", content: message }];
+  const fotos = (images || []).filter((f) => TIPOS_IMAGEN.has(f?.mediaType) && f.data).slice(0, 3);
+  const entrada = {
+    role: "user",
+    content: fotos.length
+      ? [...fotos.map((f) => ({ type: "image", source: { type: "base64", media_type: f.mediaType, data: f.data } })), { type: "text", text: message || "Mira esta foto." }]
+      : message,
+  };
+  let messages = [...history, entrada];
   const actions = [];
+  let fuentes = [];
   let media = null; // último video/audio/control pedido: lo ejecuta la app
   let finalText = "";
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const pedir = () => client.messages.create({
+    const crear = () => client.messages.create({
       model: config.model,
       max_tokens: config.maxTokens,
       system,
-      tools: toolset.definitions,
+      tools: webActiva() ? [...toolset.definitions, herramientaWeb()] : toolset.definitions,
       messages,
     });
+    const pedir = async () => {
+      try {
+        return await crear();
+      } catch (err) {
+        const detalle = String(err?.error?.error?.message || err?.message || "");
+        if (!(webActiva() && err?.status === 400 && /web.?search/i.test(detalle))) throw err;
+        webDisponible = false;
+        console.warn("[agente] búsqueda web desactivada:", detalle);
+        return await crear();
+      }
+    };
     let response;
     try {
       response = await pedir();
@@ -87,11 +155,19 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "" 
       const historialMalo = i === 0 && history.length && (err?.status === 400 || /invalid_request/i.test(String(err?.message)));
       if (!historialMalo) throw err;
       console.warn("[agente] historial descartado:", err?.error?.error?.message || err?.message);
-      messages = [{ role: "user", content: message }];
+      messages = [entrada];
       response = await pedir();
     }
 
     messages.push({ role: "assistant", content: response.content });
+
+    const busquedas = response.content.filter((b) => b.type === "server_tool_use" && b.name === "web_search").length;
+    if (busquedas) actions.push({ tool: "web_search", label: "Búsqueda en internet", ok: true, ms: 0 });
+    const citadas = fuentesDe(response.content);
+    if (citadas.length) fuentes = citadas;
+
+    // Una búsqueda larga puede llegar en dos partes: se devuelve tal cual y continúa
+    if (response.stop_reason === "pause_turn") { finalText = textOf(response.content) || finalText; continue; }
 
     if (response.stop_reason !== "tool_use") {
       finalText = textOf(response.content);
@@ -123,10 +199,10 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "" 
 
   // Guardar historial: si la última entrada quedó siendo tool_result (se agotaron iteraciones), cerramos con texto
   const last = messages[messages.length - 1];
-  if (last.role === "user" && Array.isArray(last.content)) {
+  if (last.role === "user") {
     messages.push({ role: "assistant", content: [{ type: "text", text: finalText }] });
   }
   sessionStore.set(sessionId, sinPensamiento(messages));
 
-  return { reply: finalText, actions, media };
+  return { reply: finalText, actions, media, fuentes };
 }

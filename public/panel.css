@@ -204,6 +204,8 @@ body.video-open .player-video { flex: 1; min-height: 0; max-width: none; max-hei
 .status { font-size: 14px; color: var(--accent); letter-spacing: .08em; text-transform: uppercase; }
 .transcript { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 28px; }
 .transcript .u { color: var(--muted); }
+.sources { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sources[hidden] { display: none; }
 .icon-btn { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 20px; cursor: pointer; }
 
 /* ---------- Alarma ---------- */

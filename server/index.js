@@ -24,7 +24,9 @@ const PUBLIC_DIR = path.join(__dirname, "..", "public");
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
-app.use(express.json({ limit: "200kb" }));
+const jsonCorto = express.json({ limit: "200kb" });
+// /api/chat puede traer una foto: su cuerpo se lee después de comprobar la clave, con un límite mayor
+app.use((req, res, next) => (req.path === "/api/chat" ? next() : jsonCorto(req, res, next)));
 
 // ---------- Seguridad ----------
 function safeEqual(a, b) {
@@ -106,12 +108,21 @@ app.post(
   },
 );
 
-app.post("/api/chat", requireAuth, rateLimit, async (req, res) => {
-  const { message, sessionId } = req.body || {};
-  if (!message || typeof message !== "string" || !message.trim()) return res.status(400).json({ error: "Falta el mensaje." });
+// Foto adjunta: llega como data URL (data:image/jpeg;base64,...) ya reducida por la app
+function leerFoto(dataUrl) {
+  const m = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ""));
+  return m ? { mediaType: m[1], data: m[2] } : null;
+}
+
+app.post("/api/chat", requireAuth, rateLimit, express.json({ limit: "7mb" }), async (req, res) => {
+  const { message, sessionId, image } = req.body || {};
+  const foto = image && req.role === "admin" ? leerFoto(image) : null;
+  if (image && !foto) return res.status(400).json({ error: req.role === "admin" ? "La foto no se pudo leer (usa JPG o PNG)." : "Las fotos solo se envían desde la app principal." });
+  const texto = typeof message === "string" ? message.trim() : "";
+  if (!texto && !foto) return res.status(400).json({ error: "Falta el mensaje." });
   const sid = sessionFor(req, sessionId);
   try {
-    const result = await runAgent({ sessionId: sid, message: message.trim().slice(0, 4000), role: req.role });
+    const result = await runAgent({ sessionId: sid, message: texto.slice(0, 4000), role: req.role, images: foto ? [foto] : [] });
     res.json({ ...result, sessionId: sid.replace(/^panel-/, "") });
   } catch (err) {
     console.error("Error en /api/chat:", err);

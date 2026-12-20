@@ -36,6 +36,10 @@ export const config = {
   model: env.CLAUDE_MODEL || "claude-sonnet-5-5",
   maxTokens: Number(env.MAX_TOKENS || 1500),
 
+  // Búsqueda en internet (la hace Anthropic; unos 10 USD por cada 1000 búsquedas). WEB_SEARCH=off la apaga.
+  webSearch: !/^(off|0|false|no)$/i.test(env.WEB_SEARCH || ""),
+  country: env.COUNTRY || "CO",
+
   // Personalidad
   assistantName: env.ASSISTANT_NAME || "Jarvis",
   userName: env.USER_NAME || "Alejandro",

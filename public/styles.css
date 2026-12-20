@@ -23,9 +23,15 @@ body {
   color: var(--text);
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   display: grid;
-  grid-template-rows: auto auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   overscroll-behavior: none;
 }
+/* Filas fijas: si el reproductor está oculto, el chat sigue ocupando el espacio libre y la barra queda abajo */
+body > .top { grid-row: 1; }
+body > .player { grid-row: 2; }
+body > .chat { grid-row: 3; }
+body > .composer { grid-row: 4; }
 
 /* ---------- Header ---------- */
 .top {
@@ -167,3 +173,14 @@ dialog::backdrop { background: rgba(0,0,0,.6); backdrop-filter: blur(4px); }
 .player audio { width: 100%; }
 .player audio[hidden] { display: none; }
 @media (min-width: 900px) and (orientation: landscape) { .player-video { max-height: 52vh; } }
+
+/* Fotos y fuentes */
+.mic.photo { background: var(--panel); color: var(--muted); border: 1px solid #1f2a38; }
+.photo-chip { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 8px; background: var(--panel); border: 1px solid #1f2a38; border-radius: 14px; font-size: 13px; color: var(--muted); }
+.photo-chip[hidden] { display: none; }
+.photo-chip img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.photo-chip span { flex: 1; }
+.photo-chip button { background: none; border: none; color: var(--muted); font-size: 18px; cursor: pointer; padding: 6px; }
+.msg img.shot { display: block; max-width: 220px; max-height: 220px; border-radius: 10px; margin-bottom: 6px; }
+.msg .sources { margin-top: 8px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.msg .sources a { color: var(--accent); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

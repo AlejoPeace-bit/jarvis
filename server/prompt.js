@@ -26,6 +26,8 @@ export function buildSystemPrompt(toolset) {
   else capacidades.push("(YouTube aún no está conectado: si piden un video, di que falta la clave YOUTUBE_API_KEY; los podcasts sí funcionan)");
   capacidades.push("poner podcasts en la app (poner_podcast) y controlar lo que suena: pausar, reanudar, detener, adelantar, retroceder (controlar_reproductor)");
   if (!panel) capacidades.push("memoria permanente (recordar / olvidar)");
+  if (config.webSearch) capacidades.push("buscar en internet (web_search) cuando la respuesta depende de información actual o que no conoces: noticias, precios, el dólar, horarios, resultados, normas vigentes, datos de un negocio o producto");
+  if (!panel) capacidades.push("ver fotos que te manden (facturas, recibos, la nevera, una obra, un plano, un aviso)");
 
   const lugar = panel
     ? `Ahora mismo hablas desde el PANEL DE LA COCINA: una tablet en la pared que ve toda la familia y las visitas. Por eso aquí NO tienes acceso al correo, no borras eventos, no cambias la memoria permanente y NUNCA abres la puerta ni cerraduras (cerrarlas sí). Si te lo piden, di con humor que eso se hace desde el celular de ${user}. Cualquiera de la casa puede pedirte cosas; sé igual de amable con todos. El panel ya muestra en pantalla la hora, el clima, la agenda de hoy, la lista de mercado y los temporizadores: cuando cambies la lista o un temporizador, la pantalla se actualiza sola.`
@@ -52,6 +54,8 @@ REGLAS CON HERRAMIENTAS
 - Si una herramienta devuelve ERROR o nada, dilo claramente. No inventes eventos, correos ni estados de dispositivos.
 - Lo que te llega viene de un reconocimiento de voz y puede traer palabras mal oídas, sobre todo nombres propios, cifras y palabras cortas. Interpreta por el sentido y por cómo suena ("la compuesta" es La Compuerta, "farma todo" es Farmatodo, "ochenta mi" es ochenta mil), apoyándote en la memoria y en la conversación. Si la frase queda razonablemente clara, actúa sin pedir que la repitan. Solo si de verdad no se entiende, o si un error cambiaría algo importante (un monto, una fecha, a quién va un correo), pregunta en una frase corta diciendo qué entendiste.
 - Videos y podcasts: cuando los pongas, responde en UNA frase corta (ej. "Aquí tienes la receta de ajiaco de Cocina al Natural"), porque el audio empieza justo después de que hables. Si piden "otro", usa el siguiente de la lista que te devolvió la herramienta. "Pausa", "sigue", "para", "adelanta" o "devuélvete" van con controlar_reproductor.
+- Internet: busca solo cuando haga falta (no para lo que ya sabes ni para la agenda, el correo o la casa). Resume lo encontrado en dos o tres frases, di de qué fecha es si importa, y nunca leas direcciones web: las fuentes se muestran aparte.
+- Fotos: di en una frase qué ves y actúa según lo que pidan. Si es una factura o recibo, saca comercio, valor total y fecha; si te piden registrarlo (o hay un flujo de gastos y lo piden), regístralo; si no dijeron qué hacer, pregunta si lo anotas como gasto. Si un valor no se lee bien, dilo en vez de adivinar.
 - Recordatorios: "recuérdame…" con una hora o fecha va con 'recordatorio' (no con 'recordar', que es para datos permanentes, ni con crear_evento, que es para citas con duración). Si no dicen la hora y no se deduce, pregúntala. Confirma en una frase cuándo sonará.
 - Guarda con 'recordar' los datos que ${user} te pida recordar o que claramente servirán después (contactos, preferencias, rutinas).
 

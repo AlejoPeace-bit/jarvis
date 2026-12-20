@@ -39,6 +39,23 @@
     const div = document.createElement("div");
     div.className = `msg ${who}` + (opts.error ? " error" : "") + (opts.interim ? " interim" : "");
     div.textContent = text;
+    if (opts.image) {
+      const img = document.createElement("img");
+      img.className = "shot"; img.alt = "Foto enviada"; img.src = opts.image;
+      div.prepend(img);
+    }
+    if (opts.fuentes && opts.fuentes.length) {
+      const wrap = document.createElement("div");
+      wrap.className = "sources";
+      for (const f of opts.fuentes) {
+        const a = document.createElement("a");
+        a.href = f.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+        let host = ""; try { host = new URL(f.url).hostname.replace(/^www\./, ""); } catch {}
+        a.textContent = "↗ " + (f.titulo || host) + (host && f.titulo ? " · " + host : "");
+        wrap.appendChild(a);
+      }
+      div.appendChild(wrap);
+    }
     if (opts.actions && opts.actions.length) {
       const wrap = document.createElement("div");
       wrap.className = "actions";
@@ -117,19 +134,57 @@
     }
   }
 
+  // ---------- Foto adjunta ----------
+  let pendingPhoto = null; // data URL ya reducida
+  const photoChip = $("photoChip");
+  function setPhoto(dataUrl) {
+    pendingPhoto = dataUrl || null;
+    photoChip.hidden = !pendingPhoto;
+    if (pendingPhoto) $("photoThumb").src = pendingPhoto;
+    input.placeholder = pendingPhoto ? "¿Qué hago con la foto?" : "Escribe o toca el micrófono…";
+  }
+  // Reduce la foto en el propio celular (lado mayor 1568 px, JPEG) para que suba rápido y cueste poco
+  function shrinkPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1568 / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL("image/jpeg", 0.85));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("No pude abrir esa imagen.")); };
+      img.src = url;
+    });
+  }
+  $("btnPhoto").addEventListener("click", () => $("photoInput").click());
+  $("btnPhotoX").addEventListener("click", () => setPhoto(null));
+  $("photoInput").addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try { setPhoto(await shrinkPhoto(file)); input.focus(); }
+    catch (err) { addMsg(err.message, "bot", { error: true }); }
+  });
+
   async function send(text) {
     text = (text || "").trim();
-    if (!text || busy) return;
+    const image = pendingPhoto;
+    if ((!text && !image) || busy) return;
     busy = true;
     stopListening();
-    addMsg(text, "user");
+    addMsg(text, "user", { image });
+    setPhoto(null);
     input.value = "";
     const typing = addTyping();
     setState("thinking", "Pensando…");
     try {
-      const data = await api("/api/chat", { message: text, sessionId: store.sessionId });
+      const data = await api("/api/chat", { message: text, sessionId: store.sessionId, ...(image ? { image } : {}) });
       typing.remove();
-      addMsg(data.reply, "bot", { actions: data.actions });
+      addMsg(data.reply, "bot", { actions: data.actions, fuentes: data.fuentes });
       setState("", "Listo");
       const media = data.media || null;
       // Si pausamos algo para escucharte y no pediste nada nuevo del reproductor, sigue sonando

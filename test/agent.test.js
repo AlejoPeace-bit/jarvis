@@ -6,6 +6,7 @@ import path from "node:path";
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-test-"));
 process.env.JARVIS_PASSWORD = "test";
+process.env.WEB_SEARCH = "off"; // las pruebas la encienden donde hace falta
 
 const { runAgent } = await import("../server/agent.js");
 const { trimHistory, notes } = await import("../server/memory.js");
@@ -313,6 +314,13 @@ test("telegram: solo responde a chats autorizados, transcribe notas de voz y no 
   const textos = llamadas.filter((l) => l.metodo === "sendMessage" && l.body.chat_id === 111).map((l) => l.body.text);
   assert.deepEqual(textos, ["🎙 qué tengo mañana", "Hecho.\nhttps://youtu.be/abc"]);
 
+  // Foto con pie de foto: llega al asistente como imagen, y las fuentes de una búsqueda se mandan como enlaces
+  deps.agente = async (p) => { pedidos.push(p); return { reply: "Es una factura.", fuentes: [{ titulo: "Sitio", url: "https://ejemplo.co/x" }] }; };
+  await T.atender({ chat: { id: 111, type: "private" }, caption: "anota este gasto", photo: [{ file_id: "p1", file_size: 100 }, { file_id: "p2", file_size: 900 }] }, deps);
+  assert.equal(pedidos.at(-1).message, "anota este gasto");
+  assert.deepEqual(pedidos.at(-1).images, [{ mediaType: "image/jpeg", data: "AQID" }]);
+  assert.equal(llamadas.at(-1).body.text, "Es una factura.\n\nFuentes:\n- Sitio: https://ejemplo.co/x");
+
   // Por Telegram no se abre la puerta, ni con confirmación
   const { homeAssistantTools } = await import("../server/tools/homeassistant.js");
   config.homeAssistant.url = config.homeAssistant.url || "http://ha.test";
@@ -320,4 +328,55 @@ test("telegram: solo responde a chats autorizados, transcribe notas de voz y no 
   const ctrl = homeAssistantTools().find((t) => t.definition.name === "casa_controlar");
   assert.match(await ctrl.execute({ dominio: "lock", servicio: "unlock", entity_id: "lock.puerta", confirmado: true }, { role: "admin", canal: "telegram" }), /no está permitido por Telegram/);
   config.telegram.token = ""; config.telegram.chatIds = [];
+});
+
+test("internet y fotos: pega el texto citado, devuelve fuentes, continúa pausas y guarda un historial liviano", async () => {
+  const { config } = await import("../server/config.js");
+  const { sessionStore } = await import("../server/memory.js");
+  const toolset = { definitions: [], execute: async () => ({ content: "ok" }) };
+  config.webSearch = true;
+  try {
+    const reqs = [];
+    const busqueda = [
+      { type: "server_tool_use", id: "srv1", name: "web_search", input: { query: "dólar hoy" } },
+      { type: "web_search_tool_result", tool_use_id: "srv1", content: [{ type: "web_search_result", url: "https://ejemplo.co/dolar", title: "Dólar hoy", encrypted_content: "XXXX" }] },
+    ];
+    let client = { messages: { create: async (req) => {
+      reqs.push(JSON.parse(JSON.stringify(req)));
+      if (reqs.length === 1) return { stop_reason: "pause_turn", content: busqueda };
+      return { stop_reason: "end_turn", content: [
+        { type: "text", text: "El dólar está en " },
+        { type: "text", text: "cuatro mil pesos", citations: [{ type: "web_search_result_location", url: "https://ejemplo.co/dolar", title: "Dólar hoy", encrypted_index: "i" }] },
+        { type: "text", text: "." },
+      ] };
+    } } };
+    const out = await runAgent({ sessionId: "web1", message: "¿a cómo está el dólar?" }, { client, toolset, system: "x" });
+    assert.equal(out.reply, "El dólar está en cuatro mil pesos.");
+    assert.deepEqual(out.fuentes, [{ titulo: "Dólar hoy", url: "https://ejemplo.co/dolar" }]);
+    assert.equal(out.actions[0].label, "Búsqueda en internet");
+    assert.equal(reqs[0].tools.at(-1).type, "web_search_20250305");
+    assert.deepEqual(reqs[1].messages.at(-1).content, busqueda); // la pausa se devuelve tal cual
+    const guardado = JSON.stringify(sessionStore.get("web1"));
+    assert.ok(!guardado.includes("encrypted") && !guardado.includes("srv1") && guardado.includes("El dólar está en cuatro mil pesos."));
+
+    // Foto: viaja como imagen en el turno y en el historial queda solo una nota
+    let visto;
+    client = { messages: { create: async (req) => { visto = req.messages.at(-1).content; return { stop_reason: "end_turn", content: [{ type: "text", text: "Es una factura de ferretería por ochenta mil." }] }; } } };
+    await runAgent({ sessionId: "foto1", message: "anota este gasto", images: [{ mediaType: "image/jpeg", data: "QUJD" }, { mediaType: "application/pdf", data: "x" }] }, { client, toolset, system: "x" });
+    assert.deepEqual(visto.map((b) => b.type), ["image", "text"]);
+    assert.equal(sessionStore.get("foto1")[0].content, "[El usuario envió una foto] anota este gasto");
+
+    // Si la organización no tiene la búsqueda activa, se apaga sola y Jarvis sigue respondiendo
+    const intentos = [];
+    client = { messages: { create: async (req) => {
+      intentos.push(req.tools.length);
+      if (req.tools.some((t) => t.name === "web_search")) throw Object.assign(new Error("400"), { status: 400, error: { error: { message: "Web search is not enabled for this organization" } } });
+      return { stop_reason: "end_turn", content: [{ type: "text", text: "Aquí sigo." }] };
+    } } };
+    assert.equal((await runAgent({ sessionId: "web2", message: "hola" }, { client, toolset, system: "x" })).reply, "Aquí sigo.");
+    await runAgent({ sessionId: "web2", message: "otra" }, { client, toolset, system: "x" });
+    assert.deepEqual(intentos, [1, 0, 0]);
+  } finally {
+    config.webSearch = false;
+  }
 });
