@@ -22,13 +22,13 @@ export function haConfigured() {
   return Boolean(url && token);
 }
 
+let ultimasAreas = new Map();
 async function areaMap() {
   try {
     const pairs = await ha("POST", "/template", { template: AREA_TEMPLATE });
-    return new Map(Array.isArray(pairs) ? pairs : []);
-  } catch {
-    return new Map(); // sin áreas, todo cae en "Casa"
-  }
+    ultimasAreas = new Map(Array.isArray(pairs) ? pairs : []);
+  } catch {} // si falla, sirven las últimas conocidas (sin ninguna, todo cae en "Casa")
+  return ultimasAreas;
 }
 
 function toDevice(s, area) {

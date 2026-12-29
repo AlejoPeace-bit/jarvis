@@ -2,6 +2,7 @@
 // Defínelos en la variable N8N_FLOWS (JSON) o en el archivo DATA_DIR/flujos.json:
 // [
 //   { "nombre": "registrar_gasto", "descripcion": "Registra un gasto en la hoja familiar. Datos: monto, categoria, descripcion", "url": "https://.../webhook/gastos" },
+//   Con "panel": true el flujo también se puede pedir desde la tablet de la casa; sin eso, solo desde la clave principal.
 //   { "nombre": "publicar_instagram", "descripcion": "...", "url": "https://.../webhook/ig", "metodo": "POST", "cabeceras": { "x-token": "..." } }
 // ]
 import fs from "node:fs";
@@ -24,8 +25,9 @@ export function loadFlows() {
   return flows.filter((f) => f && f.nombre && f.url);
 }
 
-export function n8nTools() {
-  const flows = loadFlows();
+export function n8nTools(role = "admin") {
+  const permitidos = () => loadFlows().filter((f) => role !== "panel" || f.panel === true);
+  const flows = permitidos();
   if (!flows.length) return [];
   const listado = flows.map((f) => `- ${f.nombre}: ${f.descripcion || "(sin descripción)"}`).join("\n");
   return [
@@ -43,7 +45,7 @@ export function n8nTools() {
         },
       },
       async execute({ nombre, datos }) {
-        const flow = loadFlows().find((f) => f.nombre === nombre);
+        const flow = permitidos().find((f) => f.nombre === nombre);
         if (!flow) return `ERROR: no existe el flujo '${nombre}'.`;
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 60_000);

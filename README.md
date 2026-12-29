@@ -97,6 +97,8 @@ Cada flujo con un *Webhook* en n8n puede ser una herramienta. Defínelos en la v
 ]
 ```
 
+Desde la tablet (`PANEL_PASSWORD`) no se puede pedir ningún flujo, salvo los que lleven `"panel": true`.
+
 Jarvis envía un `POST` con JSON `{ "origen": "jarvis", ...datos }`. Lo que el webhook responda, Jarvis se lo cuenta al usuario. Reinicia el servicio después de cambiar la variable.
 
 ## Conectar la casa (Home Assistant)
@@ -128,6 +130,7 @@ Para añadir una herramienta nueva: crea un archivo en `server/tools/` con `defi
 - La API key de Anthropic y el token de Google nunca llegan al celular: viven en el servidor y en el volumen `/data`.
 - Enviar correos y borrar eventos requiere confirmación explícita del usuario en la conversación (regla del prompt y verificación en la herramienta de envío).
 - Límite de 40 peticiones por minuto por IP.
+- Tras 10 claves equivocadas distintas desde la misma conexión, hay que esperar 15 minutos (reiniciar el servicio lo borra).
 
 ## Próximas fases (ideas)
 

@@ -1,13 +1,21 @@
 // Control de la casa vía Home Assistant (REST API). Se activa cuando existen HA_URL y HA_TOKEN.
 import { config } from "../config.js";
+import { controlar } from "../casa.js";
 
 export async function ha(method, endpoint, body) {
   const { url, token } = config.homeAssistant;
-  const res = await fetch(`${url}/api${endpoint}`, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(`${url}/api${endpoint}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      // Sin límite, un Home Assistant trabado dejaba colgado todo el panel. Las órdenes pueden tardar más que una consulta.
+      signal: AbortSignal.timeout(endpoint.startsWith("/services/") ? 15_000 : 8_000),
+    });
+  } catch (err) {
+    throw new Error(err?.name === "TimeoutError" ? "Home Assistant no respondió a tiempo." : "No hay conexión con Home Assistant.");
+  }
   if (!res.ok) throw new Error(`Home Assistant respondió ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return res.json();
 }
@@ -78,6 +86,11 @@ export function homeAssistantTools() {
           if (confirmado !== true) return "ERROR: abrir una cerradura requiere confirmación explícita. Pregunta al usuario si de verdad quiere abrir la puerta y, si dice que sí, repite con confirmado: true.";
         }
         const ids = entity_id.split(",").map((s) => s.trim()).filter(Boolean);
+        // La tablet la usa cualquiera: por voz puede lo mismo que con los botones (lista blanca de casa.js)
+        if (ctx.role === "panel") {
+          await controlar({ entity_ids: ids, servicio, datos });
+          return `Listo: ${servicio} ejecutado sobre ${ids.join(", ")}.`;
+        }
         await ha("POST", `/services/${dominio}/${servicio}`, { entity_id: ids.length === 1 ? ids[0] : ids, ...(datos || {}) });
         return `Listo: ${dominio}.${servicio} ejecutado sobre ${ids.join(", ")}.`;
       },

@@ -32,6 +32,9 @@
     orb.className = "orb" + (state ? " " + state : "");
     if (text !== undefined) statusEl.textContent = text;
   };
+  // Estado de descanso: "Listo" solo si de verdad hay conexión con la casa
+  let casaCaida = false;
+  const reposo = (texto = "Listo") => (casaCaida ? setState("error", "Sin conexión con la casa") : setState("", texto));
   const showTranscript = (user, bot, fuentes) => {
     transcript.innerHTML = "";
     if (user) { const u = document.createElement("span"); u.className = "u"; u.textContent = "“" + user + "”  "; transcript.appendChild(u); }
@@ -123,7 +126,7 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status });
     return data;
   }
 
@@ -208,12 +211,26 @@
     home: '<path d="m3 11 9-7 9 7M5.5 9.5V20h13V9.5"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.switch}</svg>`;
-  const isOn = (d) => (d.dominio === "climate" ? !["off", "unavailable"].includes(d.estado) : d.dominio === "cover" ? d.estado === "open" : d.estado === "on");
+  const sinDato = (d) => d.estado === "unavailable" || d.estado === "unknown";
+  const isOn = (d) => (d.dominio === "climate" ? d.estado !== "off" && !sinDato(d) : d.dominio === "cover" ? d.estado === "open" : d.estado === "on");
   const SWITCHABLE = ["light", "switch", "input_boolean", "fan", "climate"];
 
   let espacios = [], currentRoom = null, casaTimer = null, camTimer = null, idleTimer = null;
   const fotoCache = new Map(); // id@version -> blob URL
 
+  // Sin respuesta de la casa: se conservan los espacios, pero sin afirmar cómo están los aparatos
+  const rechazo = (err) => err.status >= 400 && err.status < 500; // clave errada o en espera: la casa no tiene la culpa
+  function marcarCaida() {
+    casaCaida = true;
+    setEspacios(espacios.map((e) => ({ ...e, dispositivos: e.dispositivos.map((d) => ({ ...d, estado: "unavailable" })) })));
+    if (!busy && !listening && !synth?.speaking) reposo();
+  }
+  function casaResponde(list) {
+    const volvio = casaCaida;
+    casaCaida = false;
+    setEspacios(list);
+    if (volvio && !busy && !listening && !synth?.speaking) reposo();
+  }
   function setEspacios(list) {
     espacios = Array.isArray(list) ? list : [];
     renderNav(); renderHomeCard();
@@ -224,7 +241,9 @@
   const roomById = (id) => espacios.find((e) => e.id === id);
   function resumen(e) {
     const on = e.dispositivos.filter((d) => SWITCHABLE.includes(d.dominio) && isOn(d)).length;
-    return on ? `${on} encendido${on > 1 ? "s" : ""}` : "Todo apagado";
+    const sin = e.dispositivos.filter((d) => SWITCHABLE.includes(d.dominio) && sinDato(d)).length;
+    if (!sin) return on ? `${on} encendido${on > 1 ? "s" : ""}` : "Todo apagado";
+    return on ? `${on} encendido${on > 1 ? "s" : ""}, ${sin} sin conexión` : "Sin conexión";
   }
 
   function renderNav() {
@@ -246,7 +265,9 @@
 
   function renderHomeCard() {
     const card = $("homeCard");
-    card.hidden = !espacios.length;
+    card.hidden = !espacios.length && !casaCaida;
+    $("homeAviso").hidden = !casaCaida;
+    $("btnHouseOff").hidden = casaCaida;
     const box = $("homeRooms"); box.innerHTML = "";
     for (const e of espacios) {
       const b = document.createElement("button");
@@ -282,7 +303,7 @@
 
   async function pollCasa() {
     if (document.hidden || pending) return;
-    try { const r = await api("/api/casa"); if (!pending) setEspacios(r.espacios); } catch {}
+    try { const r = await api("/api/casa"); if (!pending) casaResponde(r.espacios); } catch (err) { if (!pending && !rechazo(err)) marcarCaida(); }
   }
 
   // Acción sobre uno o varios aparatos: se refleja al instante y luego se confirma con el servidor
@@ -294,11 +315,11 @@
     try {
       const r = await api("/api/casa", { entity_ids: ids, servicio, datos });
       pending--;
-      if (!pending) setEspacios(r.espacios);
+      if (!pending) casaResponde(r.espacios);
     } catch (err) {
       pending--;
       setState("error", err.message);
-      setTimeout(() => setState("", "Listo"), 3000);
+      setTimeout(() => reposo(), 3000);
       pollCasa();
     }
   }
@@ -309,7 +330,7 @@
   };
 
   function stateText(d) {
-    if (d.estado === "unavailable") return "Sin conexión";
+    if (sinDato(d)) return "Sin conexión";
     switch (d.dominio) {
       case "light": return isOn(d) ? (d.regulable && d.brillo ? `${d.brillo}%` : "Encendida") : "Apagada";
       case "fan": return isOn(d) ? (d.porcentaje ? `${d.porcentaje}%` : "Encendido") : "Apagado";
@@ -495,15 +516,16 @@
       renderAgenda(panelData.agenda);
       renderShopping(panelData.lista);
       renderSpend(panelData.gasto);
-      if (!pending) setEspacios(panelData.espacios && !panelData.espacios.error ? panelData.espacios : []);
+      if (!pending) { if (panelData.espacios?.error) marcarCaida(); else casaResponde(panelData.espacios); }
       timers = panelData.temporizadores || [];
       renderTimers();
       reminders = panelData.recordatorios || [];
       renderReminders();
-      if (!busy && !listening && !DEMO) setState("", "Listo");
+      if (!busy && !listening && !DEMO) reposo();
       ensureWakeWord();
     } catch (err) {
-      setState("error", err.message);
+      if (!rechazo(err)) marcarCaida();
+      setState("error", err instanceof TypeError ? "Sin conexión con Jarvis" : err.message);
       if (/clave/i.test(err.message) || !store.key) dlg.showModal();
     }
   }
@@ -672,11 +694,11 @@
       };
       if (media) pausedForListening = false;
       busy = false; // ya respondió: puede volver a escuchar
-      if (store.voiceOn) speak(data.reply, after); else { setState("", "Listo"); after(); }
+      if (store.voiceOn) speak(data.reply, after); else { reposo(); after(); }
     } catch (err) {
       showTranscript(text, "⚠ " + err.message);
       setState("error", "Error");
-      setTimeout(() => { setState("", "Listo"); afterTurn(); }, 2500);
+      setTimeout(() => { reposo(); afterTurn(); }, 2500);
     } finally {
       busy = false;
     }
@@ -689,7 +711,7 @@
     endConv = false;
     if (seguir) { startListening({ followUp: true }); return; }
     followUp = false;
-    if (!listening) setState("", wakeActive ? `Di “${assistantName}” o toca el orbe` : "Toca el orbe para hablar");
+    if (!listening) reposo(wakeActive ? `Di “${assistantName}” o toca el orbe` : "Toca el orbe para hablar");
     wakeResume();
   }
 
@@ -709,7 +731,7 @@
   }
   const cleanForSpeech = (t) => t.replace(/https?:\/\/\S+/g, "un enlace").replace(/[*_#`>~]/g, "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").replace(/\s+/g, " ").trim();
   function speak(text, after) {
-    const done = () => { setState("", "Listo"); if (after) after(); };
+    const done = () => { reposo(); if (after) after(); };
     if (!synth || !text) { done(); return; }
     synth.cancel();
     const parts = cleanForSpeech(text).match(/[^.!?…]+[.!?…]*/g) || [text];

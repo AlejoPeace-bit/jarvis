@@ -7,6 +7,7 @@ import { runAgent } from "./agent.js";
 import { sessionStore } from "./memory.js";
 import { buildToolset } from "./tools/index.js";
 import * as googleAuth from "./google.js";
+import { crearFreno } from "./intentos.js";
 import { sttAvailable, transcribe } from "./stt.js";
 import { getWeather } from "./tools/clima.js";
 import { readLista, applyLista } from "./tools/lista.js";
@@ -47,15 +48,22 @@ function roleOf(key) {
   if (config.panelPassword && config.panelPassword.length >= 8 && safeEqual(key, config.panelPassword)) return "panel";
   return null;
 }
-function checkKey(key) {
-  return roleOf(key) === "admin";
+const freno = crearFreno();
+/** Revisa la clave y frena a quien va probando claves. Devuelve { role } o { status, error }. */
+function revisarClave(req, key) {
+  const minutos = freno.espera(req.ip);
+  if (minutos) return { status: 429, error: `Demasiados intentos fallidos. Espera ${minutos} min.` };
+  const role = roleOf(key);
+  if (role) return { role };
+  freno.fallo(req.ip, key);
+  return { status: 401, error: "Clave incorrecta." };
 }
 function requireAuth(req, res, next) {
   if (!config.password) return res.status(500).json({ error: "El servidor no tiene JARVIS_PASSWORD configurada." });
   const header = req.get("authorization") || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  const role = roleOf(token);
-  if (!role) return res.status(401).json({ error: "Clave incorrecta." });
+  const { role, status, error } = revisarClave(req, token);
+  if (!role) return res.status(status).json({ error });
   req.role = role;
   next();
 }
@@ -251,7 +259,9 @@ app.post("/api/espacio/:id/foto", requireAuth, express.raw({ type: ["image/jpeg"
 
 // ---------- OAuth de Google (se hace una sola vez desde el navegador) ----------
 app.get("/auth/google", (req, res) => {
-  if (!checkKey(req.query.key)) return res.status(401).send("Agrega ?key=TU_CLAVE a la URL.");
+  const clave = typeof req.query.key === "string" ? req.query.key : "";
+  const { role, status, error } = revisarClave(req, clave);
+  if (role !== "admin") return res.status(status || 401).send(status === 429 ? error : "Agrega ?key=TU_CLAVE a la URL.");
   if (!googleAuth.isConfigured()) return res.status(500).send("Faltan GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET o PUBLIC_URL.");
   res.redirect(googleAuth.getAuthUrl());
 });
