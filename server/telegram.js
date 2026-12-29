@@ -106,10 +106,36 @@ export async function atender(msg, deps) {
     if (out.media?.tipo === "youtube") respuesta += `\nhttps://youtu.be/${out.media.id}`;
     else if (out.media?.tipo === "audio" && out.media.url) respuesta += `\n${out.media.url}`;
     await responder(respuesta);
+    // Lo que espera aprobación llega como un mensaje con botones: solo cuenta el toque en este chat autorizado
+    for (const a of out.aprobaciones || []) {
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text: `${a.titulo}${a.detalle ? `\n\n${a.detalle}` : ""}`.slice(0, MAX),
+        reply_markup: { inline_keyboard: [[{ text: "✅ Aprobar", callback_data: `ap:${a.id}:si` }, { text: "Cancelar", callback_data: `ap:${a.id}:no` }]] },
+      }, deps);
+    }
   } catch (err) {
     console.error("[telegram] error atendiendo:", err?.message || err);
     await responder(`⚠ ${deps.mensajeClaro ? deps.mensajeClaro(err) : err?.message || "Algo falló."}`).catch(() => {});
   }
+}
+
+/** Atiende el toque de un botón «Aprobar» o «Cancelar». El servidor verifica el chat; la IA no interviene. */
+export async function atenderBoton(cq, deps) {
+  const chatId = cq?.message?.chat?.id;
+  const m = /^ap:([0-9a-f]{32}):(si|no)$/.exec(cq?.data || "");
+  const cerrar = (text) => tg("answerCallbackQuery", { callback_query_id: cq?.id, text }, deps).catch(() => {});
+  if (!chatId || !autorizado(chatId) || !m || !deps.resolver) return cerrar("Este botón no está autorizado.");
+  await cerrar(m[2] === "si" ? "Aprobado" : "Cancelado");
+  // Se quitan los botones para que no se toquen dos veces
+  await tg("editMessageReplyMarkup", { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }, deps).catch(() => {});
+  let texto;
+  try {
+    texto = (await deps.resolver(m[1], m[2] === "si" ? "aprobar" : "cancelar", { rol: "admin", canal: "telegram", sesion: `tg-${chatId}` })).texto;
+  } catch (err) {
+    texto = `⚠ ${err?.message || "Algo falló."}`;
+  }
+  await enviar(texto, chatId, deps).catch(() => {});
 }
 
 /** Arranca el bucle de escucha. Devuelve una función para detenerlo. */
@@ -126,11 +152,12 @@ export function iniciarTelegram(deps) {
     }
     while (vivo) {
       try {
-        const updates = await tg("getUpdates", { offset, timeout: 50, allowed_updates: ["message"] }, { ...deps, timeoutMs: 65_000 });
+        const updates = await tg("getUpdates", { offset, timeout: 50, allowed_updates: ["message", "callback_query"] }, { ...deps, timeoutMs: 65_000 });
         espera = 1000;
         for (const u of updates) {
           offset = u.update_id + 1;
           if (u.message) await atender(u.message, deps); // de a uno: mantiene el orden de la conversación
+          else if (u.callback_query) await atenderBoton(u.callback_query, deps);
         }
       } catch (err) {
         if (!vivo) break;

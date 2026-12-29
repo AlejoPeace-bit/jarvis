@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config.js";
+import { definir, pedir, paraLaIA, ctxDeHerramienta } from "../puerta.js";
 
 export function loadFlows() {
   let flows = [];
@@ -29,13 +30,15 @@ export function loadFlows() {
 const REGISTRA_GASTOS = /^(regist\w*[\s_-]*(de[\s_-]*)?)?gastos?$/i;
 const enPanel = (f) => f.panel === true || (f.panel !== false && REGISTRA_GASTOS.test(String(f.nombre).trim()));
 
+const flujosPara = (rol) => loadFlows().filter((f) => rol !== "panel" || enPanel(f));
+
 export function n8nTools(role = "admin") {
-  const permitidos = () => loadFlows().filter((f) => role !== "panel" || enPanel(f));
-  const flows = permitidos();
+  const flows = flujosPara(role);
   if (!flows.length) return [];
-  const listado = flows.map((f) => `- ${f.nombre}: ${f.descripcion || "(sin descripción)"}`).join("\n");
+  const listado = flows.map((f) => `- ${f.nombre}: ${f.descripcion || "(sin descripción)"}${f.aprobar === true ? " (necesita que la persona lo apruebe en la pantalla)" : ""}`).join("\n");
   return [
     {
+      politica: "propia", // pasa por la puerta de autorización, que la registra
       definition: {
         name: "ejecutar_flujo",
         description: `Ejecuta una automatización de n8n del usuario enviándole datos. Flujos disponibles:\n${listado}\nPasa en 'datos' los campos que el flujo necesita según su descripción.`,
@@ -48,26 +51,41 @@ export function n8nTools(role = "admin") {
           required: ["nombre"],
         },
       },
-      async execute({ nombre, datos }) {
-        const flow = permitidos().find((f) => f.nombre === nombre);
-        if (!flow) return `ERROR: no existe el flujo '${nombre}'.`;
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 60_000);
-        try {
-          const res = await fetch(flow.url, {
-            method: flow.metodo || "POST",
-            headers: { "Content-Type": "application/json", ...(flow.cabeceras || {}) },
-            body: (flow.metodo || "POST") === "GET" ? undefined : JSON.stringify({ origen: "jarvis", ...(datos || {}) }),
-            signal: ctrl.signal,
-          });
-          const text = (await res.text()).slice(0, 4000);
-          return res.ok ? `Flujo '${nombre}' ejecutado (HTTP ${res.status}). Respuesta: ${text || "(vacía)"}` : `ERROR HTTP ${res.status} del flujo '${nombre}': ${text}`;
-        } catch (err) {
-          return `ERROR al llamar el flujo '${nombre}': ${err.message}`;
-        } finally {
-          clearTimeout(t);
-        }
+      async execute({ nombre, datos }, ctx = {}) {
+        return paraLaIA(await pedir("flujo.ejecutar", { nombre, datos }, { ...ctxDeHerramienta(ctx), rol: ctx.role || role }));
       },
     },
   ];
 }
+
+// Los flujos de n8n pasan por la puerta: solo los que el rol puede ver y, si el flujo trae "aprobar": true
+// (publicar, pagar, escribirle a alguien), esperando la aprobación de una persona.
+definir({
+  nombre: "flujo.ejecutar",
+  validar({ nombre, datos }, ctx) {
+    if (!flujosPara(ctx.rol).some((f) => f.nombre === nombre)) throw new Error(`no existe el flujo '${String(nombre).slice(0, 80)}'.`);
+    return { nombre, datos: datos && typeof datos === "object" && !Array.isArray(datos) ? datos : {} };
+  },
+  autorizar: ({ nombre }, ctx) => (flujosPara(ctx.rol).find((f) => f.nombre === nombre)?.aprobar === true ? "aprobacion" : "permitida"),
+  resumen: ({ nombre, datos }) => ({ objetivo: nombre, titulo: `Ejecutar la automatización «${nombre}»`, detalle: Object.keys(datos).length ? JSON.stringify(datos, null, 1).slice(0, 1500) : "" }),
+  async ejecutar({ nombre, datos }, ctx) {
+    const flow = flujosPara(ctx.rol).find((f) => f.nombre === nombre);
+    if (!flow) return { estado: "error", texto: `no existe el flujo '${nombre}'.` };
+    const metodo = flow.metodo || "POST";
+    let res;
+    try {
+      res = await fetch(flow.url, {
+        method: metodo,
+        headers: { "Content-Type": "application/json", ...(flow.cabeceras || {}) },
+        body: metodo === "GET" ? undefined : JSON.stringify({ origen: "jarvis", ...datos }),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (err) {
+      return { estado: "error", texto: `No se pudo llamar el flujo '${nombre}': ${err?.name === "TimeoutError" ? "no respondió a tiempo" : err.message}` };
+    }
+    const text = (await res.text()).slice(0, 4000);
+    return res.ok
+      ? { estado: "hecha", texto: `Flujo '${nombre}' ejecutado (HTTP ${res.status}). Respuesta: ${text || "(vacía)"}` }
+      : { estado: "error", texto: `El flujo '${nombre}' respondió HTTP ${res.status}: ${text}` };
+  },
+});

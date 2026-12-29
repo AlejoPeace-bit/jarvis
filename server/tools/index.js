@@ -14,6 +14,8 @@ import { recordatorioTools } from "../recordatorios.js";
 import { avisosTools } from "../avisos.js";
 import { bitacoraTools } from "./bitacora.js";
 import { cotizacionesTools } from "./cotizaciones.js";
+import { historialTools } from "./historial.js";
+import { anotar } from "../registro.js";
 import { isConfigured as googleConfigured, isConnected as googleConnected } from "../google.js";
 
 /**
@@ -30,8 +32,14 @@ const PANEL_ALLOWED = new Set([
   "ejecutar_flujo",
 ]);
 
-export function buildToolset(role = "admin", { canal = "", images = [] } = {}) {
-  let tools = [...timeTools, ...climaTools, ...memoryTools, ...listaTools, ...temporizadorTools, ...recordatorioTools];
+// Lo que solo consulta o solo cambia lo que suena en la pantalla no se anota en el registro de acciones.
+// Las herramientas con politica "propia" pasan por la puerta de autorización, que las anota con su resultado.
+const SIN_REGISTRO = new Set(["hora_actual", "clima", "consultar_agenda", "buscar_correos", "leer_correo", "gasto_del_mes", "poner_video", "poner_podcast", "controlar_reproductor"]);
+const SOLO_CONSULTA = new Set(["ver", "consultar", "obras", "resumen"]);
+const seAnota = (tool, input) => !tool.politica && !SIN_REGISTRO.has(tool.definition.name) && !SOLO_CONSULTA.has(input?.accion);
+
+export function buildToolset(role = "admin", { canal = "", images = [], sesion = "" } = {}) {
+  let tools = [...timeTools, ...climaTools, ...memoryTools, ...listaTools, ...temporizadorTools, ...recordatorioTools, ...historialTools];
   const google = googleConfigured() && googleConnected();
   if (google) tools.push(...calendarTools, ...gmailTools, ...finanzasTools(), ...avisosTools);
   tools.push(...n8nTools(role), ...homeAssistantTools(), ...mediaTools(), ...bitacoraTools(), ...cotizacionesTools());
@@ -55,14 +63,21 @@ export function buildToolset(role = "admin", { canal = "", images = [] } = {}) {
     async execute(name, input) {
       const tool = byName.get(name);
       if (!tool) return { content: `ERROR: herramienta desconocida '${name}'.`, isError: true };
+      const inicio = Date.now();
+      const anota = (resultado) => {
+        if (seAnota(tool, input)) anotar({ origen: "ia", rol: role, canal: canal || (role === "panel" ? "panel" : "app"), sesion, accion: `jarvis.${name}`, objetivo: typeof input?.accion === "string" ? input.accion : null, resultado, ms: Date.now() - inicio });
+      };
       try {
-        const out = await tool.execute(input || {}, { role, canal, images });
-        // Las herramientas con efecto en la app devuelven { texto, media }: el texto va a Claude y media a la app
-        if (out && typeof out === "object" && out.media) {
-          return { content: String(out.texto ?? ""), isError: false, media: out.media };
+        const out = await tool.execute(input || {}, { role, canal, images, sesion });
+        anota("hecha");
+        // Las herramientas con efecto en la app devuelven { texto, media }: el texto va a Claude y media a la app.
+        // Las que quedan esperando a una persona devuelven { texto, aprobacion }: la tarjeta va a la pantalla.
+        if (out && typeof out === "object" && (out.media || out.aprobacion)) {
+          return { content: String(out.texto ?? ""), isError: false, media: out.media, aprobacion: out.aprobacion };
         }
         return { content: typeof out === "string" ? out : JSON.stringify(out), isError: false };
       } catch (err) {
+        anota("error");
         const msg = err?.response?.data?.error?.message || err?.message || String(err);
         return { content: `ERROR al ejecutar ${name}: ${msg}`, isError: true };
       }

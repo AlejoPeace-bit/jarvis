@@ -181,24 +181,16 @@ test("temporizadores: crear, ver y cancelar", async () => {
   assert.equal(readTimers().length, 0);
 });
 
-test("cerraduras: el panel nunca abre y la app principal exige confirmación", async () => {
-  process.env.HA_URL = process.env.HA_URL || "http://127.0.0.1:9";
-  const { homeAssistantTools } = await import("../server/tools/homeassistant.js");
-  const { config } = await import("../server/config.js");
-  config.homeAssistant.url ||= "http://127.0.0.1:9";
-  config.homeAssistant.token ||= "x";
-  const tool = homeAssistantTools().find((t) => t.definition.name === "casa_controlar");
-  const args = { dominio: "lock", servicio: "unlock", entity_id: "lock.puerta" };
-  assert.match(await tool.execute({ ...args, confirmado: true }, { role: "panel" }), /no está permitido desde el panel/);
-  assert.match(await tool.execute(args, { role: "admin" }), /requiere confirmación/);
-});
-
-test("panel: la lista blanca de acciones rechaza abrir cerraduras y servicios ajenos", async () => {
-  const { controlar, slug } = await import("../server/casa.js");
-  await assert.rejects(controlar({ entity_id: "lock.puerta", servicio: "unlock" }), /Abrir la puerta/);
-  await assert.rejects(controlar({ entity_id: "light.sala", servicio: "restart" }), /no permitida/);
-  await assert.rejects(controlar({ entity_id: "../etc", servicio: "turn_on" }), /Falta/);
+// Las cerraduras, la lista de acciones permitidas y el control por voz de la casa se prueban en fase1.test.js,
+// contra un Home Assistant simulado: desde la fase 1 todo eso pasa por la puerta de autorización.
+test("casa: los botones antiguos del panel se traducen a acciones con nombre fijo", async () => {
+  const { slug } = await import("../server/casa.js");
+  const { accionDeServicio } = await import("../server/acciones-casa.js");
   assert.equal(slug("Habitación Niños"), "habitacion-ninos");
+  assert.equal(accionDeServicio("turn_off"), "apagar");
+  assert.equal(accionDeServicio("unlock"), "abrir_cerradura");
+  assert.equal(accionDeServicio("restart"), null);
+  assert.equal(accionDeServicio("__proto__"), null);
 });
 
 test("voz: descarta silencio, frases fantasma y eco dudoso, pero conserva órdenes reales", async () => {
@@ -282,7 +274,7 @@ test("recordatorios: crear, sonar una vez, repetir y respetar el destino", async
   assert.ok(uno.id);
 });
 
-test("telegram: solo responde a chats autorizados, transcribe notas de voz y no abre cerraduras", async () => {
+test("telegram: solo responde a chats autorizados y transcribe notas de voz", async () => {
   const { config } = await import("../server/config.js");
   const T = await import("../server/telegram.js");
   config.telegram.token = "TEST";
@@ -321,12 +313,6 @@ test("telegram: solo responde a chats autorizados, transcribe notas de voz y no 
   assert.deepEqual(pedidos.at(-1).images, [{ mediaType: "image/jpeg", data: "AQID" }]);
   assert.equal(llamadas.at(-1).body.text, "Es una factura.\n\nFuentes:\n- Sitio: https://ejemplo.co/x");
 
-  // Por Telegram no se abre la puerta, ni con confirmación
-  const { homeAssistantTools } = await import("../server/tools/homeassistant.js");
-  config.homeAssistant.url = config.homeAssistant.url || "http://ha.test";
-  config.homeAssistant.token = config.homeAssistant.token || "x";
-  const ctrl = homeAssistantTools().find((t) => t.definition.name === "casa_controlar");
-  assert.match(await ctrl.execute({ dominio: "lock", servicio: "unlock", entity_id: "lock.puerta", confirmado: true }, { role: "admin", canal: "telegram" }), /no está permitido por Telegram/);
   config.telegram.token = ""; config.telegram.chatIds = [];
 });
 
@@ -611,7 +597,7 @@ test("clave: tras varias claves distintas hay que esperar, pero repetir la misma
   assert.equal(origen("::ffff:1.2.3.4"), "1.2.3.4");
 });
 
-test("panel por voz: solo acciones de la lista blanca y solo flujos marcados para la tablet", async () => {
+test("panel por voz: solo los flujos marcados para la tablet, y los que piden aprobación esperan a una persona", async () => {
   const { config } = await import("../server/config.js");
   const { buildToolset } = await import("../server/tools/index.js");
   config.homeAssistant.url ||= "http://127.0.0.1:9";
@@ -621,15 +607,6 @@ test("panel por voz: solo acciones de la lista blanca y solo flujos marcados par
   const llamadas = [];
   globalThis.fetch = async (url) => { llamadas.push(String(url)); return new Response("[]", { status: 200 }); };
   try {
-    const panel = buildToolset("panel");
-    for (const [dominio, servicio, entity_id] of [["homeassistant", "restart", "x"], ["homeassistant", "restart", "light.sala"], ["script", "turn_on", "script.algo"], ["light", "unlock", "lock.puerta"]]) {
-      const r = await panel.execute("casa_controlar", { dominio, servicio, entity_id });
-      assert.equal(r.isError, true);
-    }
-    assert.equal(llamadas.length, 0);
-    assert.equal((await panel.execute("casa_controlar", { dominio: "switch", servicio: "turn_off", entity_id: "switch.pasillo" })).isError, false);
-    assert.match(llamadas[0], /\/services\/switch\/turn_off$/);
-
     config.n8nFlowsJson = JSON.stringify([{ nombre: "publicar", url: "http://x/a" }, { nombre: "gasto", url: "http://x/b", panel: true }]);
     const conFlujos = buildToolset("panel");
     const def = conFlujos.definitions.find((d) => d.name === "ejecutar_flujo");
@@ -642,6 +619,20 @@ test("panel por voz: solo acciones de la lista blanca y solo flujos marcados par
     for (const nombre of ["borrar_gasto", "publicar_instagram"]) assert.ok(!enTablet({ nombre }), nombre);
     assert.ok(!enTablet({ nombre: "registrar_gasto", panel: false }));
     assert.ok(buildToolset("admin").names.includes("ejecutar_flujo"));
+
+    // Un flujo corriente se ejecuta; uno con "aprobar": true queda esperando el toque de una persona
+    config.n8nFlowsJson = JSON.stringify([{ nombre: "registrar_gasto", url: "http://x/gasto" }, { nombre: "publicar", url: "http://x/publicar", aprobar: true }]);
+    const admin = buildToolset("admin", { sesion: "s-flujos" });
+    const gasto = await admin.execute("ejecutar_flujo", { nombre: "registrar_gasto", datos: { monto: 12000 } });
+    assert.match(gasto.content, /ejecutado \(HTTP 200\)/);
+    assert.deepEqual(llamadas, ["http://x/gasto"]);
+    const publicar = await admin.execute("ejecutar_flujo", { nombre: "publicar", datos: { texto: "hola" } });
+    assert.match(publicar.content, /PENDIENTE DE APROBACIÓN/);
+    assert.equal(publicar.aprobacion.titulo, "Ejecutar la automatización «publicar»");
+    assert.deepEqual(llamadas, ["http://x/gasto"]);
+    const { resolver } = await import("../server/puerta.js");
+    assert.equal((await resolver(publicar.aprobacion.id, "aprobar", { rol: "admin", canal: "app" })).estado, "hecha");
+    assert.deepEqual(llamadas, ["http://x/gasto", "http://x/publicar"]);
   } finally {
     globalThis.fetch = fetchReal;
     config.n8nFlowsJson = previo;

@@ -1,5 +1,6 @@
 import { calendarApi } from "../google.js";
 import { config } from "../config.js";
+import { definir, pedir, paraLaIA, ctxDeHerramienta } from "../puerta.js";
 
 function fmt(dt) {
   if (!dt) return "";
@@ -94,18 +95,41 @@ export const calendarTools = [
     },
   },
   {
+    politica: "propia", // pasa por la puerta de autorización, que la registra
     definition: {
       name: "eliminar_evento",
-      description: "Elimina un evento del calendario usando su id (obtenido con consultar_agenda). Confirma con el usuario antes de usarla.",
+      description:
+        "Pide eliminar un evento del calendario por su id (obtenido con consultar_agenda). NO se borra al llamarla: queda una tarjeta en la pantalla con el evento y se elimina solo cuando la persona toca «Aprobar». Dile que lo revise y lo apruebe; tú no puedes aprobar.",
       input_schema: {
         type: "object",
         properties: { id: { type: "string", description: "Id del evento" } },
         required: ["id"],
       },
     },
-    async execute({ id }) {
-      await calendarApi().events.delete({ calendarId: "primary", eventId: id });
-      return "Evento eliminado.";
+    async execute({ id }, ctx = {}) {
+      return paraLaIA(await pedir("agenda.eliminar_evento", { id }, ctxDeHerramienta(ctx)));
     },
   },
 ];
+
+// Borrar un evento no se puede deshacer: siempre espera la aprobación de una persona en la pantalla.
+definir({
+  nombre: "agenda.eliminar_evento",
+  async validar({ id }) {
+    const eventId = String(id || "").trim();
+    if (!/^[\w-]{1,200}$/.test(eventId)) throw new Error("Falta el id del evento (se obtiene con consultar_agenda).");
+    let e;
+    try {
+      e = (await calendarApi().events.get({ calendarId: "primary", eventId })).data;
+    } catch {
+      throw new Error("No encontré ese evento en la agenda.");
+    }
+    return { id: eventId, titulo: e.summary || "(sin título)", cuando: fmt(e.start), lugar: e.location || "" };
+  },
+  autorizar: () => "aprobacion",
+  resumen: ({ titulo, cuando, lugar }) => ({ objetivo: `${titulo} — ${cuando}`, titulo: `Eliminar el evento «${titulo}»`, detalle: `${cuando}${lugar ? `\n${lugar}` : ""}` }),
+  async ejecutar({ id, titulo, cuando }) {
+    await calendarApi().events.delete({ calendarId: "primary", eventId: id });
+    return { estado: "hecha", texto: `Evento eliminado: «${titulo}» (${cuando}).` };
+  },
+});

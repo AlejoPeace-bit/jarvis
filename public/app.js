@@ -72,6 +72,55 @@
     chat.scrollTop = chat.scrollHeight;
     return div;
   }
+  // Tarjeta de aprobación: lo sensible (enviar un correo, borrar un evento, abrir una cerradura) solo se hace
+  // cuando una persona toca «Aprobar» aquí. El servidor ejecuta exactamente lo que muestra la tarjeta.
+  const shownApprovals = new Set();
+  function addApproval(a) {
+    if (!a || !a.id || shownApprovals.has(a.id)) return;
+    shownApprovals.add(a.id);
+    const card = document.createElement("div");
+    card.className = "msg bot approval";
+    const title = document.createElement("strong");
+    title.textContent = a.titulo || "Acción pendiente";
+    card.appendChild(title);
+    if (a.detalle) {
+      const body = document.createElement("div");
+      body.className = "approval-body";
+      body.textContent = a.detalle;
+      card.appendChild(body);
+    }
+    const note = document.createElement("small");
+    note.textContent = "Todavía no se ha hecho. Espera tu aprobación.";
+    card.appendChild(note);
+    const row = document.createElement("div");
+    row.className = "approval-actions";
+    const decide = async (decision) => {
+      row.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      note.textContent = decision === "aprobar" ? "Ejecutando…" : "Cancelando…";
+      try {
+        const r = await api("/api/aprobaciones/" + encodeURIComponent(a.id), { decision });
+        row.remove();
+        card.classList.add(r.estado === "hecha" ? "done" : "closed");
+        note.textContent = r.texto;
+        if (store.voiceOn && decision === "aprobar") speak(r.texto);
+      } catch (err) {
+        row.remove();
+        card.classList.add("closed", "error");
+        note.textContent = err.message;
+      }
+    };
+    const ok = document.createElement("button");
+    ok.type = "button"; ok.className = "primary"; ok.textContent = "Aprobar";
+    ok.addEventListener("click", () => decide("aprobar"));
+    const no = document.createElement("button");
+    no.type = "button"; no.textContent = "Cancelar";
+    no.addEventListener("click", () => decide("cancelar"));
+    row.append(ok, no);
+    card.appendChild(row);
+    chat.querySelector(".welcome")?.remove();
+    chat.appendChild(card);
+    chat.scrollTop = chat.scrollHeight;
+  }
   function addTyping() {
     const div = document.createElement("div");
     div.className = "msg bot";
@@ -128,6 +177,8 @@
       $("healthInfo").textContent = `Modelo: ${h.modelo}. Herramientas: ${h.herramientas.join(", ")}.`;
       setState("", "Listo");
       if (!chat.children.length) showWelcome();
+      // Si quedó algo esperando aprobación (por ejemplo, tras recargar la app), se vuelve a mostrar
+      if (h.rol === "admin") api("/api/aprobaciones").then((r) => (r.aprobaciones || []).forEach(addApproval)).catch(() => {});
     } catch (err) {
       setState("error", err.message);
       if (/clave/i.test(err.message)) dlg.showModal();
@@ -185,6 +236,7 @@
       const data = await api("/api/chat", { message: text, sessionId: store.sessionId, ...(image ? { image } : {}) });
       typing.remove();
       addMsg(data.reply, "bot", { actions: data.actions, fuentes: data.fuentes });
+      for (const a of data.aprobaciones || []) addApproval(a);
       setState("", "Listo");
       const media = data.media || null;
       // Si pausamos algo para escucharte y no pediste nada nuevo del reproductor, sigue sonando

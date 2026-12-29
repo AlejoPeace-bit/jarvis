@@ -316,6 +316,8 @@
       const r = await api("/api/casa", { entity_ids: ids, servicio, datos });
       pending--;
       if (!pending) casaResponde(r.espacios);
+      // El servidor comprueba cada aparato: si alguno no cambió o está sin conexión, se dice en vez de darlo por hecho
+      if (r.aviso) { setState("error", r.aviso); setTimeout(() => reposo(), 4000); }
     } catch (err) {
       pending--;
       setState("error", err.message);

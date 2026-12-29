@@ -102,6 +102,8 @@ export const config = {
   homeAssistant: {
     url: (env.HA_URL || "").replace(/\/$/, ""),
     token: env.HA_TOKEN || "",
+    // Cuánto se espera a que un aparato muestre el cambio antes de avisar que no respondió (milisegundos)
+    esperaMs: Math.min(20_000, Math.max(500, Number(env.HA_ESPERA_MS) || 5000)),
   },
 };
 
