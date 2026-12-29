@@ -2,6 +2,7 @@
 // Defínelos en la variable N8N_FLOWS (JSON) o en el archivo DATA_DIR/flujos.json:
 // [
 //   { "nombre": "registrar_gasto", "descripcion": "Registra un gasto en la hoja familiar. Datos: monto, categoria, descripcion", "url": "https://.../webhook/gastos" },
+//   Desde la tablet de la casa solo se puede pedir el registro de gastos y los flujos con "panel": true ("panel": false lo quita).
 //   { "nombre": "publicar_instagram", "descripcion": "...", "url": "https://.../webhook/ig", "metodo": "POST", "cabeceras": { "x-token": "..." } }
 // ]
 import fs from "node:fs";
@@ -24,8 +25,13 @@ export function loadFlows() {
   return flows.filter((f) => f && f.nombre && f.url);
 }
 
-export function n8nTools() {
-  const flows = loadFlows();
+// Registrar gastos queda activo en la tablet sin tocar la configuración (registrar_gasto, registro-gastos, gastos…)
+const REGISTRA_GASTOS = /^(regist\w*[\s_-]*(de[\s_-]*)?)?gastos?$/i;
+const enPanel = (f) => f.panel === true || (f.panel !== false && REGISTRA_GASTOS.test(String(f.nombre).trim()));
+
+export function n8nTools(role = "admin") {
+  const permitidos = () => loadFlows().filter((f) => role !== "panel" || enPanel(f));
+  const flows = permitidos();
   if (!flows.length) return [];
   const listado = flows.map((f) => `- ${f.nombre}: ${f.descripcion || "(sin descripción)"}`).join("\n");
   return [
@@ -43,7 +49,7 @@ export function n8nTools() {
         },
       },
       async execute({ nombre, datos }) {
-        const flow = loadFlows().find((f) => f.nombre === nombre);
+        const flow = permitidos().find((f) => f.nombre === nombre);
         if (!flow) return `ERROR: no existe el flujo '${nombre}'.`;
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 60_000);

@@ -20,7 +20,7 @@ import { isConfigured as googleConfigured, isConnected as googleConnected } from
  * Roles:
  *  - admin: la clave principal (celular / computador de Alejandro). Todo.
  *  - panel: la clave de la tablet de la cocina. Es una pantalla compartida y expuesta, así que
- *    NO tiene correo, NO borra eventos y NO toca la memoria permanente.
+ *    NO tiene correo, NO borra eventos y NO toca la memoria permanente. De n8n solo ve el registro de gastos y los flujos con "panel": true.
  */
 const PANEL_ALLOWED = new Set([
   "hora_actual", "clima", "consultar_agenda", "crear_evento",
@@ -34,7 +34,7 @@ export function buildToolset(role = "admin", { canal = "", images = [] } = {}) {
   let tools = [...timeTools, ...climaTools, ...memoryTools, ...listaTools, ...temporizadorTools, ...recordatorioTools];
   const google = googleConfigured() && googleConnected();
   if (google) tools.push(...calendarTools, ...gmailTools, ...finanzasTools(), ...avisosTools);
-  tools.push(...n8nTools(), ...homeAssistantTools(), ...mediaTools(), ...bitacoraTools(), ...cotizacionesTools());
+  tools.push(...n8nTools(role), ...homeAssistantTools(), ...mediaTools(), ...bitacoraTools(), ...cotizacionesTools());
   if (role === "panel") tools = tools.filter((t) => PANEL_ALLOWED.has(t.definition.name));
 
   const byName = new Map(tools.map((t) => [t.definition.name, t]));

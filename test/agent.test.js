@@ -566,3 +566,56 @@ test("cotizaciones: las enviadas por correo se registran solas una sola vez, con
     config.notion.token = ""; config.notion.cotizaciones = "";
   }
 });
+
+test("clave: tras varias claves distintas hay que esperar, pero repetir la misma clave vieja no bloquea", async () => {
+  const { crearFreno, origen } = await import("../server/intentos.js");
+  const f = crearFreno({ max: 3, ventana: 60_000 });
+  for (let i = 0; i < 50; i++) f.fallo("1.1.1.1", "clave-vieja", 0);
+  f.fallo("1.1.1.1", "", 0);
+  assert.equal(f.espera("1.1.1.1", 0), 0);
+  f.fallo("1.1.1.1", "b", 0);
+  f.fallo("1.1.1.1", "c", 0);
+  assert.equal(f.espera("1.1.1.1", 0), 1);
+  assert.equal(f.espera("2.2.2.2", 0), 0); // otra conexión no se afecta
+  assert.equal(f.espera("1.1.1.1", 60_000), 0); // pasado el tiempo, puede volver a intentar
+  assert.equal(origen("2001:db8:1:2:3:4:5:6"), origen("2001:db8:1:2::9"));
+  assert.notEqual(origen("2001:db8:1:2::9"), origen("2001:db8:1:3::9"));
+  assert.equal(origen("::ffff:1.2.3.4"), "1.2.3.4");
+});
+
+test("panel por voz: solo acciones de la lista blanca y solo flujos marcados para la tablet", async () => {
+  const { config } = await import("../server/config.js");
+  const { buildToolset } = await import("../server/tools/index.js");
+  config.homeAssistant.url ||= "http://127.0.0.1:9";
+  config.homeAssistant.token ||= "x";
+  const previo = config.n8nFlowsJson;
+  const fetchReal = globalThis.fetch;
+  const llamadas = [];
+  globalThis.fetch = async (url) => { llamadas.push(String(url)); return new Response("[]", { status: 200 }); };
+  try {
+    const panel = buildToolset("panel");
+    for (const [dominio, servicio, entity_id] of [["homeassistant", "restart", "x"], ["homeassistant", "restart", "light.sala"], ["script", "turn_on", "script.algo"], ["light", "unlock", "lock.puerta"]]) {
+      const r = await panel.execute("casa_controlar", { dominio, servicio, entity_id });
+      assert.equal(r.isError, true);
+    }
+    assert.equal(llamadas.length, 0);
+    assert.equal((await panel.execute("casa_controlar", { dominio: "switch", servicio: "turn_off", entity_id: "switch.pasillo" })).isError, false);
+    assert.match(llamadas[0], /\/services\/switch\/turn_off$/);
+
+    config.n8nFlowsJson = JSON.stringify([{ nombre: "publicar", url: "http://x/a" }, { nombre: "gasto", url: "http://x/b", panel: true }]);
+    const conFlujos = buildToolset("panel");
+    const def = conFlujos.definitions.find((d) => d.name === "ejecutar_flujo");
+    assert.deepEqual(def.input_schema.properties.nombre.enum, ["gasto"]);
+    assert.match((await conFlujos.execute("ejecutar_flujo", { nombre: "publicar" })).content, /no existe el flujo/);
+    config.n8nFlowsJson = JSON.stringify([{ nombre: "publicar", url: "http://x/a" }]);
+    assert.ok(!buildToolset("panel").names.includes("ejecutar_flujo"));
+    const enTablet = (f) => { config.n8nFlowsJson = JSON.stringify([{ url: "http://x/a", ...f }]); return buildToolset("panel").names.includes("ejecutar_flujo"); };
+    for (const nombre of ["registrar_gasto", "Registro de gastos", "registrar-gastos", "gastos"]) assert.ok(enTablet({ nombre }), nombre);
+    for (const nombre of ["borrar_gasto", "publicar_instagram"]) assert.ok(!enTablet({ nombre }), nombre);
+    assert.ok(!enTablet({ nombre: "registrar_gasto", panel: false }));
+    assert.ok(buildToolset("admin").names.includes("ejecutar_flujo"));
+  } finally {
+    globalThis.fetch = fetchReal;
+    config.n8nFlowsJson = previo;
+  }
+});

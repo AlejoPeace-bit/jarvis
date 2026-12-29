@@ -95,6 +95,8 @@ small { font-size: .75em; font-weight: 400; }
 .dev small { color: var(--muted); }
 .home .devices { grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 8px; }
 .home .dev { font-size: 15px; font-weight: 500; padding: 10px 12px; gap: 2px; }
+.home-aviso { margin: 0 0 10px; font-size: 15px; color: var(--warn); }
+.home-aviso[hidden] { display: none; }
 .agenda { min-height: 150px; }
 .shopping { min-height: 200px; }
 
