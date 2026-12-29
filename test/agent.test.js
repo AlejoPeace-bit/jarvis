@@ -356,6 +356,32 @@ test("internet y fotos: pega el texto citado, devuelve fuentes, continúa pausas
     assert.deepEqual(visto.map((b) => b.type), ["document", "text"]);
     assert.equal(sessionStore.get("pdf1")[0].content, "[El usuario envió un documento PDF] registra esta cotización");
 
+    // Si el servicio rechaza el país, se busca sin él: la búsqueda NO se apaga
+    const { estadoWeb } = await import("../server/agent.js");
+    const ubicaciones = [];
+    config.country = "CO";
+    client = { messages: { create: async (req) => {
+      const web = req.tools.find((t) => t.name === "web_search");
+      ubicaciones.push(web ? (web.user_location ? Object.keys(web.user_location).sort().join(",") : "sin ubicación") : "sin búsqueda");
+      if (web?.user_location?.country) throw Object.assign(new Error("400"), { status: 400, error: { error: { message: "tools.13.web_search_20250305: Country code CO is not supported." } } });
+      return { stop_reason: "end_turn", content: [{ type: "text", text: "Busco sin país." }] };
+    } } };
+    assert.equal((await runAgent({ sessionId: "web-pais", message: "hola" }, { client, toolset, system: "x" })).reply, "Busco sin país.");
+    await runAgent({ sessionId: "web-pais", message: "otra" }, { client, toolset, system: "x" });
+    assert.deepEqual(ubicaciones, ["city,country,timezone,type", "city,timezone,type", "city,timezone,type"]);
+    assert.equal(estadoWeb(), "activa");
+
+    // Si tampoco admite la ubicación, se busca sin ubicación
+    client = { messages: { create: async (req) => {
+      const web = req.tools.find((t) => t.name === "web_search");
+      ubicaciones.push(web ? (web.user_location ? "con ubicación" : "sin ubicación") : "sin búsqueda");
+      if (web?.user_location) throw Object.assign(new Error("400"), { status: 400, error: { error: { message: "tools.13.web_search_20250305.user_location: location is not supported." } } });
+      return { stop_reason: "end_turn", content: [{ type: "text", text: "Busco igual." }] };
+    } } };
+    assert.equal((await runAgent({ sessionId: "web-lugar", message: "hola" }, { client, toolset, system: "x" })).reply, "Busco igual.");
+    assert.deepEqual(ubicaciones.slice(3), ["con ubicación", "sin ubicación"]);
+    assert.equal(estadoWeb(), "activa");
+
     // Si la organización no tiene la búsqueda activa, se apaga sola y Jarvis sigue respondiendo
     const intentos = [];
     client = { messages: { create: async (req) => {
@@ -366,8 +392,10 @@ test("internet y fotos: pega el texto citado, devuelve fuentes, continúa pausas
     assert.equal((await runAgent({ sessionId: "web2", message: "hola" }, { client, toolset, system: "x" })).reply, "Aquí sigo.");
     await runAgent({ sessionId: "web2", message: "otra" }, { client, toolset, system: "x" });
     assert.deepEqual(intentos, [1, 0, 0]);
+    assert.equal(estadoWeb(), "rechazada por el servicio");
   } finally {
     config.webSearch = false;
+    config.country = "";
   }
 });
 

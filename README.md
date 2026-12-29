@@ -167,7 +167,7 @@ Para añadir una herramienta nueva: crea un archivo en `server/tools/` con `defi
 
 ## Internet y fotos
 
-- **Búsqueda en internet**: Jarvis busca cuando la respuesta depende de información actual (noticias, precios, el dólar, horarios). Usa la herramienta de búsqueda de Anthropic, que se cobra aparte por búsqueda; `WEB_SEARCH=off` la apaga. Si la organización de Anthropic la tiene desactivada, Jarvis lo detecta y sigue funcionando sin ella. Las fuentes se muestran bajo la respuesta (app y panel) o como enlaces (Telegram).
+- **Búsqueda en internet**: Jarvis busca cuando la respuesta depende de información actual (noticias, precios, el dólar, horarios). Usa la herramienta de búsqueda de Anthropic, que se cobra aparte por búsqueda; `WEB_SEARCH=off` la apaga. Si la organización de Anthropic la tiene desactivada, Jarvis lo detecta y sigue funcionando sin ella. Si el servicio rechaza la ubicación (no admite todos los países), Jarvis busca sin ella en vez de apagar la búsqueda. El estado se ve en `/api/health` (`busquedaWeb`). Las fuentes se muestran bajo la respuesta (app y panel) o como enlaces (Telegram).
 - **Fotos**: desde la app principal (botón de cámara) o por Telegram se le puede mandar una foto: una factura para anotar el gasto, la nevera para una receta, una obra para dejar una observación. La foto se reduce en el celular antes de subir y no se guarda en el historial. El panel de la casa no recibe fotos.
 
 ## Bitácora de obra y avisos de agenda

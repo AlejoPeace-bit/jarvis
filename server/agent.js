@@ -99,15 +99,22 @@ export function sinPensamiento(messages) {
 }
 
 // Búsqueda en internet: la hace el propio servicio de Anthropic. Si la organización la tiene desactivada,
-// se apaga sola para no tumbar el resto de Jarvis.
+// se apaga sola para no tumbar el resto de Jarvis. La ubicación solo sirve para afinar los resultados y el
+// servicio no admite todos los países: si la rechaza, se quita primero el país y luego la ubicación entera,
+// y la búsqueda sigue activa.
 let webDisponible = true;
+let ubicacionWeb = 2; // 2: ciudad, zona horaria y país · 1: sin país · 0: sin ubicación
 const webActiva = () => config.webSearch && webDisponible;
-const herramientaWeb = () => ({
-  type: "web_search_20250305",
-  name: "web_search",
-  max_uses: 3,
-  user_location: { type: "approximate", city: config.weather.lugar, country: config.country, timezone: config.timezone },
-});
+const herramientaWeb = () => {
+  const herramienta = { type: "web_search_20250305", name: "web_search", max_uses: 3 };
+  if (ubicacionWeb > 0) {
+    herramienta.user_location = { type: "approximate", city: config.weather.lugar, timezone: config.timezone };
+    if (ubicacionWeb > 1 && config.country) herramienta.user_location.country = config.country;
+  }
+  return herramienta;
+};
+/** Estado de la búsqueda en internet, para que una caída se vea en /api/health y no pase inadvertida. */
+export const estadoWeb = () => (!config.webSearch ? "apagada" : webDisponible ? "activa" : "rechazada por el servicio");
 const TIPOS_IMAGEN = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"]);
 const bloqueAdjunto = (f) =>
   f.mediaType === "application/pdf"
@@ -147,14 +154,21 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
       messages,
     });
     const pedir = async () => {
-      try {
-        return await crear();
-      } catch (err) {
-        const detalle = String(err?.error?.error?.message || err?.message || "");
-        if (!(webActiva() && err?.status === 400 && /web.?search/i.test(detalle))) throw err;
-        webDisponible = false;
-        console.warn("[agente] búsqueda web desactivada:", detalle);
-        return await crear();
+      // Cada vuelta quita algo (el país, la ubicación o la búsqueda), así que termina en tres reintentos como mucho
+      for (;;) {
+        try {
+          return await crear();
+        } catch (err) {
+          const detalle = String(err?.error?.error?.message || err?.message || "");
+          if (!(webActiva() && err?.status === 400 && /web.?search/i.test(detalle))) throw err;
+          if (ubicacionWeb > 0 && /country|location|city|region|timezone/i.test(detalle)) {
+            ubicacionWeb -= 1;
+            console.warn(`[agente] búsqueda web sin ${ubicacionWeb ? "país" : "ubicación"}:`, detalle);
+          } else {
+            webDisponible = false;
+            console.warn("[agente] búsqueda web desactivada:", detalle);
+          }
+        }
       }
     };
     let response;
