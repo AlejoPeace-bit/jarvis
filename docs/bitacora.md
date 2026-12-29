@@ -54,6 +54,7 @@ Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, c�
 - En navegador (Playwright, 390 × 844 y 1280 × 800): la tarjeta de aprobación aparece, aprueba y muestra el resultado; el panel muestra el aviso cuando un interruptor no responde. Sin errores de consola.
 - Medido con la casa simulada: consultar la casa tarda 1,1 ms de mediana y ya no hace llamadas a Home Assistant (antes, dos por consulta); encender y comprobar una luz, 27 ms. Memoria en reposo: unos 20 MB más por el código nuevo y unos 25 MB más por pasar a Node 24.
 - En Node 20 arranca igual, sin base de datos (registro en memoria) y por consulta directa.
+- Imagen de Docker construida con `node:24-alpine` y ejercitada contra la casa simulada: casa en vivo, base de datos en el volumen, botones del panel, rechazos y registro que sobrevive a un reinicio. En reposo usa unos 134 MB.
 
 **No probado todavía:** nada de esto se ha ejecutado contra la casa real. Falta comprobar en la instalación: que la conexión en vivo se establece con la dirección interna de Home Assistant, cuánto tardan los interruptores Tuya en confirmar (si pasan de 5 segundos hay que subir `HA_ESPERA_MS`) y el envío real de un correo aprobado.
 
@@ -76,6 +77,15 @@ Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, c�
 ### Siguiente
 
 Fase 2, identidad visual: aplicar la propuesta aprobada, con el núcleo de siete estados (falta separar «Error» de «Desconectado»).
+
+## Búsqueda en internet (diciembre de 2026)
+
+El registro del servicio mostraba «búsqueda web desactivada: Country code CO is not supported». El servicio de búsqueda no admite todos los códigos de país y Jarvis, al recibir el rechazo, apagaba la búsqueda hasta el siguiente reinicio.
+
+- Archivos: `server/agent.js`, `server/config.js`, `server/index.js`, `.env.example`, `README.md`, `test/agent.test.js`.
+- Decisión: no enviar país por defecto (la ciudad y la zona horaria ubican los resultados) y, si el servicio rechaza la ubicación, buscar sin ella en vez de apagar la búsqueda. El estado se informa en `/api/health` (`busquedaWeb`).
+- Pruebas: la prueba de internet cubre el rechazo del país, el de la ubicación y la organización sin búsqueda.
+- Pendiente: confirmarlo contra el servicio real con una pregunta de actualidad.
 
 ## Arreglos previos (diciembre de 2026)
 
