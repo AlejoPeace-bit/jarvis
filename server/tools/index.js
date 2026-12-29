@@ -20,7 +20,7 @@ import { isConfigured as googleConfigured, isConnected as googleConnected } from
  * Roles:
  *  - admin: la clave principal (celular / computador de Alejandro). Todo.
  *  - panel: la clave de la tablet de la cocina. Es una pantalla compartida y expuesta, así que
- *    NO tiene correo, NO borra eventos y NO toca la memoria permanente. De n8n solo ve los flujos con "panel": true.
+ *    NO tiene correo, NO borra eventos y NO toca la memoria permanente. De n8n solo ve el registro de gastos y los flujos con "panel": true.
  */
 const PANEL_ALLOWED = new Set([
   "hora_actual", "clima", "consultar_agenda", "crear_evento",

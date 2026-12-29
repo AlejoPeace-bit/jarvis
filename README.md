@@ -97,7 +97,7 @@ Cada flujo con un *Webhook* en n8n puede ser una herramienta. Defínelos en la v
 ]
 ```
 
-Desde la tablet (`PANEL_PASSWORD`) no se puede pedir ningún flujo, salvo los que lleven `"panel": true`.
+Desde la tablet (`PANEL_PASSWORD`) solo se puede pedir el registro de gastos (`registrar_gasto`) y los flujos que lleven `"panel": true`. Con `"panel": false` se quita.
 
 Jarvis envía un `POST` con JSON `{ "origen": "jarvis", ...datos }`. Lo que el webhook responda, Jarvis se lo cuenta al usuario. Reinicia el servicio después de cambiar la variable.
 

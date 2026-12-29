@@ -609,6 +609,10 @@ test("panel por voz: solo acciones de la lista blanca y solo flujos marcados par
     assert.match((await conFlujos.execute("ejecutar_flujo", { nombre: "publicar" })).content, /no existe el flujo/);
     config.n8nFlowsJson = JSON.stringify([{ nombre: "publicar", url: "http://x/a" }]);
     assert.ok(!buildToolset("panel").names.includes("ejecutar_flujo"));
+    const enTablet = (f) => { config.n8nFlowsJson = JSON.stringify([{ url: "http://x/a", ...f }]); return buildToolset("panel").names.includes("ejecutar_flujo"); };
+    for (const nombre of ["registrar_gasto", "Registro de gastos", "registrar-gastos", "gastos"]) assert.ok(enTablet({ nombre }), nombre);
+    for (const nombre of ["borrar_gasto", "publicar_instagram"]) assert.ok(!enTablet({ nombre }), nombre);
+    assert.ok(!enTablet({ nombre: "registrar_gasto", panel: false }));
     assert.ok(buildToolset("admin").names.includes("ejecutar_flujo"));
   } finally {
     globalThis.fetch = fetchReal;
