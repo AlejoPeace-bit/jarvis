@@ -31,6 +31,7 @@ const ACTION_LABELS = {
   resumen_diario: "Resumen de la mañana",
   recordar: "Guardado en memoria",
   olvidar: "Memoria actualizada",
+  historial_acciones: "Historial consultado",
   hora_actual: "Hora consultada",
   clima: "Clima",
   lista_mercado: "Lista de mercado",
@@ -120,7 +121,7 @@ const bloqueAdjunto = (f) =>
 export async function runAgent({ sessionId, message, role = "admin", canal = "", images = [] }, deps = {}) {
   const client = deps.client || getClient();
   const fotos = (images || []).filter((f) => TIPOS_IMAGEN.has(f?.mediaType) && f.data).slice(0, 3);
-  const toolset = deps.toolset || buildToolset(role, { canal, images: fotos });
+  const toolset = deps.toolset || buildToolset(role, { canal, images: fotos, sesion: sessionId });
   const system = deps.system || buildSystemPrompt(toolset);
 
   const history = sinPensamiento(sessionStore.get(sessionId));
@@ -134,6 +135,7 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
   const actions = [];
   let fuentes = [];
   let media = null; // último video/audio/control pedido: lo ejecuta la app
+  const aprobaciones = new Map(); // acciones que esperan el toque de una persona: la app las muestra como tarjeta
   let finalText = "";
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
@@ -186,8 +188,9 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
     const results = await Promise.all(
       toolUses.map(async (tu) => {
         const started = Date.now();
-        const { content, isError, media: m } = await toolset.execute(tu.name, tu.input);
+        const { content, isError, media: m, aprobacion } = await toolset.execute(tu.name, tu.input);
         if (m) media = m;
+        if (aprobacion) aprobaciones.set(aprobacion.id, aprobacion);
         actions.push({
           tool: tu.name,
           label: ACTION_LABELS[tu.name] || tu.name,
@@ -212,5 +215,5 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
   }
   sessionStore.set(sessionId, sinPensamiento(messages));
 
-  return { reply: finalText, actions, media, fuentes };
+  return { reply: finalText, actions, media, fuentes, aprobaciones: [...aprobaciones.values()] };
 }

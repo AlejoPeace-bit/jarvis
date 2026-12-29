@@ -13,7 +13,11 @@ import { getWeather } from "./tools/clima.js";
 import { readLista, applyLista } from "./tools/lista.js";
 import { readTimers, removeTimer } from "./tools/temporizador.js";
 import { getMonthSpend } from "./tools/finanzas.js";
-import { getEspacios, controlar, camaraFoto, fotoPath, guardarFoto, haConfigured } from "./casa.js";
+import { fotoPath, guardarFoto } from "./casa.js";
+import { getEspacios, camaraFoto, haConfigured, conexion, iniciarEnVivo } from "./dispositivos.js";
+import { pedir, resolver, pendientesDe } from "./puerta.js";
+import { ACCIONES_CASA, accionDeServicio, avisoDe } from "./acciones-casa.js";
+import { ultimas, purgar, estadoRegistro } from "./registro.js";
 import { calendarTools } from "./tools/calendar.js";
 import { todayISO } from "./tools/time.js";
 import { paraPanel as recordatoriosPanel, tick as tickRecordatorios, PROMPT_RESUMEN } from "./recordatorios.js";
@@ -67,6 +71,7 @@ function requireAuth(req, res, next) {
   req.role = role;
   next();
 }
+const soloPrincipal = (req, res, next) => (req.role === "admin" ? next() : res.status(403).json({ error: "Eso solo se hace con la clave principal." }));
 // Las sesiones del panel viven aparte: la tablet nunca puede leer la conversación del celular
 function sessionFor(req, sessionId) {
   const sid = typeof sessionId === "string" && /^[\w-]{1,64}$/.test(sessionId) ? sessionId : crypto.randomUUID();
@@ -96,6 +101,8 @@ app.get("/api/health", requireAuth, (req, res) => {
     google: { configurado: googleAuth.isConfigured(), conectado: googleAuth.isConnected() },
     n8n: toolset.status.n8n,
     homeAssistant: toolset.status.homeAssistant,
+    casa: conexion(),
+    registro: estadoRegistro(),
     youtube: toolset.status.youtube,
     voz: sttAvailable(),
     telegram: telegramListo(),
@@ -216,19 +223,51 @@ app.post("/api/temporizador", requireAuth, (req, res) => {
 // Estado de la casa por espacios (el panel lo consulta seguido mientras hay un espacio abierto)
 app.get("/api/casa", requireAuth, async (req, res) => {
   try {
-    res.json({ espacios: haConfigured() ? await getEspacios() : null });
+    res.json({ espacios: haConfigured() ? await getEspacios() : null, conexion: conexion() });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
+// Un botón de la pantalla pide una acción: pasa por la misma puerta de autorización que la voz y la IA.
+// Acepta { accion } con nombre fijo o, como las pantallas actuales, { servicio } de Home Assistant, que se traduce.
 app.post("/api/casa", requireAuth, rateLimit, async (req, res) => {
+  const { accion, servicio, entity_id, entity_ids, datos, valor, modo } = req.body || {};
+  const nombre = typeof accion === "string" && Object.hasOwn(ACCIONES_CASA, accion) ? accion : accionDeServicio(servicio);
+  if (!nombre) return res.status(400).json({ error: "Acción no permitida." });
   try {
-    await controlar(req.body || {});
-    res.json({ ok: true, espacios: await getEspacios() });
+    const r = await pedir(`casa.${nombre}`, { dispositivos: entity_ids ?? entity_id, datos, valor, modo }, { rol: req.role, canal: req.role === "panel" ? "panel" : "app", origen: "boton" });
+    if (r.estado === "rechazada") return res.status(400).json({ error: r.texto });
+    if (r.estado === "pendiente") return res.status(202).json({ ok: false, aprobacion: r.aprobacion });
+    if (r.estado === "error") return res.status(502).json({ error: avisoDe(r) || r.texto });
+    res.json({ ok: true, espacios: await getEspacios(), aviso: avisoDe(r) || undefined });
   } catch (err) {
-    res.status(/permitid|puede|Falta/.test(err.message) ? 400 : 500).json({ error: err.message });
+    res.status(500).json({ error: err.message });
   }
+});
+
+// ---------- Aprobaciones: lo sensible espera el toque de una persona con la clave principal ----------
+async function responderAprobacion(id, decision, ctx) {
+  const r = await resolver(id, decision, ctx);
+  // La conversación queda enterada de lo que pasó en la pantalla, para que el asistente no lo repita ni lo invente
+  if (r.sesion && r.titulo) sessionStore.anotar(r.sesion, `La persona tocó «${decision === "aprobar" ? "Aprobar" : "Cancelar"}» en la pantalla: ${r.titulo}`, r.texto);
+  return r;
+}
+app.get("/api/aprobaciones", requireAuth, soloPrincipal, (req, res) => {
+  res.json({ aprobaciones: pendientesDe() });
+});
+app.post("/api/aprobaciones/:id", requireAuth, soloPrincipal, rateLimit, async (req, res) => {
+  const decision = req.body?.decision === "aprobar" ? "aprobar" : "cancelar";
+  const r = await responderAprobacion(String(req.params.id), decision, { rol: req.role, canal: "app" });
+  if (r.estado === "vencida") return res.status(410).json({ error: r.texto });
+  if (r.estado === "rechazada") return res.status(403).json({ error: r.texto });
+  if (r.estado === "error") return res.status(502).json({ error: r.texto });
+  res.json({ estado: r.estado, texto: r.texto });
+});
+
+// Registro de acciones: quién pidió qué, cuándo y con qué resultado
+app.get("/api/acciones", requireAuth, soloPrincipal, (req, res) => {
+  res.json({ registro: estadoRegistro(), acciones: ultimas({ limite: req.query.limite, desde: req.query.desde, prefijo: req.query.casa ? "casa." : "" }) });
 });
 
 app.get("/api/camara", requireAuth, async (req, res) => {
@@ -291,6 +330,10 @@ app.use(
 
 // ---------- Recordatorios, resumen de la mañana y Telegram ----------
 function iniciarSegundoPlano() {
+  // La casa en vivo: una conexión permanente con Home Assistant; si se cae, se sigue por consulta directa
+  if (haConfigured()) console.log(`Casa: ${iniciarEnVivo() ? "conectando en vivo con Home Assistant" : "por consulta directa (este Node no trae WebSocket)"}`);
+  purgar();
+  setInterval(() => purgar(), 24 * 3600_000).unref();
   const notificar = (texto) => (telegramListo() ? enviarTelegram(texto) : Promise.resolve());
   const resumir = async () => {
     sessionStore.reset("resumen");
@@ -335,6 +378,7 @@ function iniciarSegundoPlano() {
     agente: runAgent,
     transcribir: sttAvailable() ? transcribe : null,
     reset: (sid) => sessionStore.reset(sid),
+    resolver: responderAprobacion,
     mensajeClaro: (err) => mensajeClaro(err?.error?.error?.message || err?.message || "Algo falló.", err?.status),
   });
 }

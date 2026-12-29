@@ -5,7 +5,7 @@
   "description": "Jarvis — asistente personal por voz con Claude, agenda, correo, n8n y Home Assistant",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "scripts": {
     "start": "node server/index.js",
@@ -16,5 +16,8 @@
     "@anthropic-ai/sdk": "^0.135.0",
     "express": "^5.3.0",
     "googleapis": "^186.0.0"
+  },
+  "devDependencies": {
+    "ws": "^8.23.4"
   }
 }

@@ -99,6 +99,8 @@ Cada flujo con un *Webhook* en n8n puede ser una herramienta. Defínelos en la v
 
 Desde la tablet (`PANEL_PASSWORD`) solo se puede pedir el registro de gastos (`registrar_gasto`) y los flujos que lleven `"panel": true`. Con `"panel": false` se quita.
 
+A los flujos que publican, pagan o le escriben a alguien ponles `"aprobar": true`: Jarvis los deja en una tarjeta y solo los ejecuta cuando tocas «Aprobar» en la app (o el botón en Telegram).
+
 Jarvis envía un `POST` con JSON `{ "origen": "jarvis", ...datos }`. Lo que el webhook responda, Jarvis se lo cuenta al usuario. Reinicia el servicio después de cambiar la variable.
 
 ## Conectar la casa (Home Assistant)
@@ -107,7 +109,14 @@ Cuando tengas Home Assistant:
 
 1. En HA: **Perfil → Seguridad → Tokens de acceso de larga duración → Crear**.
 2. Variables: `HA_URL=https://tu-home-assistant` (debe ser alcanzable desde el VPS: Nabu Casa, Cloudflare Tunnel o un túnel propio) y `HA_TOKEN=...`.
-3. Reinicia. Aparecen las herramientas `casa_estado` y `casa_controlar`: *"apaga las luces de la sala"*, *"pon el aire a veintidós"*, *"¿quedó algo prendido?"*.
+3. Reinicia. Aparecen las herramientas `casa_estado` y `casa_controlar`: *"apaga las luces de las habitaciones menos la del pasillo"*, *"pon el aire a veintidós"*, *"¿quedó algo encendido?"*.
+
+Cómo trabaja Jarvis con la casa (detalle en [docs/arquitectura.md](docs/arquitectura.md)):
+
+- **Estado en vivo.** Mantiene una conexión permanente con Home Assistant y se entera de cada cambio, también de los que se hacen en la pared. Si esa conexión se cae, sigue funcionando por consulta directa y se reconecta sola.
+- **Acciones con nombre fijo.** Ni la IA ni un botón pueden llamar un servicio cualquiera de Home Assistant: solo `encender`, `apagar`, `alternar`, `brillo`, `velocidad`, `temperatura`, `modo_clima`, persianas y cerraduras, y solo sobre aparatos que existen en Home Assistant.
+- **Resultado comprobado.** Después de cada orden lee el estado del aparato. Si no cambió o no tiene conexión, lo dice en vez de responder «listo».
+- **Registro.** Cada acción queda anotada: quién la pidió, desde dónde, sobre qué y con qué resultado. Pregúntale *"¿qué se hizo hoy en la casa?"* o consulta `GET /api/acciones` con la clave principal.
 
 ## Estructura
 
@@ -118,9 +127,18 @@ server/
   prompt.js       personalidad e instrucciones de Jarvis
   memory.js       historial por sesión + memoria permanente (/data/memoria.md)
   google.js       OAuth2 y clientes de Calendar y Gmail
-  tools/          una herramienta por archivo (agenda, correo, n8n, casa, hora, memoria)
+  puerta.js       puerta de autorización: toda acción con efecto entra por aquí y lo sensible espera a una persona
+  acciones-casa.js  las acciones de la casa que la puerta conoce (nombre fijo, tipo de aparato, quién puede)
+  dispositivos.js gestor de dispositivos: única entrada a Home Assistant, estado en vivo, ejecutar y comprobar
+  registro.js     base de datos (SQLite en /data/jarvis.db) y registro de acciones
+  casa.js         identificador y foto de fondo de cada espacio
+  tools/          una herramienta por archivo (agenda, correo, n8n, casa, hora, memoria, historial)
 public/           la PWA (index.html, app.js, styles.css, sw.js, manifest, íconos)
+docs/             arquitectura y registro de evolución
+test/             pruebas automáticas (npm test), con un Home Assistant simulado
 ```
+
+Necesita Node 22.13 o superior (la imagen usa Node 24), porque la base de datos y la conexión en vivo vienen incluidas en Node y no agregan dependencias.
 
 Para añadir una herramienta nueva: crea un archivo en `server/tools/` con `definition` (nombre, descripción, `input_schema`) y `execute(input)`, y agrégala en `server/tools/index.js`. Nada más.
 
@@ -128,7 +146,9 @@ Para añadir una herramienta nueva: crea un archivo en `server/tools/` con `defi
 
 - Toda la API exige la clave (`Authorization: Bearer`). Úsala larga; el navegador la guarda en el dispositivo.
 - La API key de Anthropic y el token de Google nunca llegan al celular: viven en el servidor y en el volumen `/data`.
-- Enviar correos y borrar eventos requiere confirmación explícita del usuario en la conversación (regla del prompt y verificación en la herramienta de envío).
+- Enviar correos, borrar eventos y abrir una cerradura no los decide la IA: quedan en una tarjeta con el detalle exacto y solo se ejecutan cuando una persona toca «Aprobar» con la clave principal (o el botón en el chat autorizado de Telegram). La tarjeta vence a los 10 minutos. Desde la tablet y por Telegram nunca se abre una cerradura.
+- La IA no puede llamar servicios de Home Assistant por su cuenta: solo acciones con nombre fijo sobre aparatos del catálogo, por la misma puerta que los botones.
+- Cada acción queda en el registro (`/data/jarvis.db`, 90 días). No se guarda el contenido de correos ni de conversaciones.
 - Límite de 40 peticiones por minuto por IP.
 - Tras 10 claves equivocadas distintas desde la misma conexión, hay que esperar 15 minutos (reiniciar el servicio lo borra).
 

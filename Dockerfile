@@ -1,4 +1,5 @@
-FROM node:20-alpine
+# Node 24 (con soporte hasta abril de 2028) trae SQLite y WebSocket incluidos: la base de datos y la casa en vivo no necesitan nada más
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./

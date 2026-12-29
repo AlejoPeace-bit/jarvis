@@ -54,6 +54,13 @@ export const sessionStore = {
     sessions.delete(sessionId);
     scheduleSave();
   },
+  /** Deja constancia en la conversación de algo que ocurrió fuera de ella (una aprobación en pantalla), para que el asistente lo sepa. */
+  anotar(sessionId, hecho, resultado) {
+    const previos = sessions.get(sessionId);
+    if (!previos?.length) return;
+    sessions.set(sessionId, trimHistory([...previos, { role: "user", content: `[${hecho}]` }, { role: "assistant", content: [{ type: "text", text: resultado }] }]));
+    scheduleSave();
+  },
 };
 
 export const notes = {

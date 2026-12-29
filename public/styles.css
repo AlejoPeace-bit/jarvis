@@ -101,6 +101,20 @@ h1 { margin: 0; font-size: 18px; letter-spacing: 0.28em; font-weight: 600; color
 }
 .msg .actions span.fail { background: rgba(255,107,107,.1); color: var(--err); border-color: rgba(255,107,107,.3); }
 .msg.interim { opacity: .55; font-style: italic; }
+/* Tarjeta de aprobación: lo sensible espera el toque de una persona */
+.msg.approval { max-width: 94%; border-color: rgba(255,181,71,.55); display: flex; flex-direction: column; gap: 8px; white-space: normal; }
+.msg.approval strong { font-weight: 600; }
+.msg.approval .approval-body { white-space: pre-wrap; font-size: 14px; color: var(--muted); max-height: 40vh; overflow-y: auto; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,.25); }
+.msg.approval small { color: var(--warn); white-space: pre-wrap; }
+.msg.approval .approval-actions { display: flex; gap: 10px; }
+.msg.approval .approval-actions button { flex: 1; min-height: 46px; border-radius: 12px; border: 1px solid #263445; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.msg.approval .approval-actions button.primary { background: var(--accent); border-color: var(--accent); color: #04141c; font-weight: 600; }
+.msg.approval .approval-actions button:disabled { opacity: .5; cursor: default; }
+.msg.approval.done { border-color: rgba(61,220,151,.5); }
+.msg.approval.done small { color: var(--ok); }
+.msg.approval.closed { border-color: #1c2633; }
+.msg.approval.closed small { color: var(--muted); }
+.msg.approval.error small { color: var(--err); }
 .typing { display: inline-flex; gap: 4px; align-items: center; height: 18px; }
 .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: .4; animation: blink 1.2s infinite; }
 .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }

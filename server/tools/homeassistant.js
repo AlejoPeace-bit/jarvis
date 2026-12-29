@@ -1,98 +1,83 @@
-// Control de la casa vía Home Assistant (REST API). Se activa cuando existen HA_URL y HA_TOKEN.
-import { config } from "../config.js";
-import { controlar } from "../casa.js";
+// La casa para la IA. Estas herramientas NO hablan con Home Assistant: consultan el catálogo del gestor de
+// dispositivos y piden acciones con nombre fijo a la puerta de autorización, igual que un botón de la pantalla.
+import { ACCIONES_CASA, estadoEnPalabras } from "../acciones-casa.js";
+import { catalogo, buscar, conexion, haConfigured } from "../dispositivos.js";
+import { pedir, paraLaIA, ctxDeHerramienta } from "../puerta.js";
 
-export async function ha(method, endpoint, body) {
-  const { url, token } = config.homeAssistant;
-  let res;
-  try {
-    res = await fetch(`${url}/api${endpoint}`, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: body ? JSON.stringify(body) : undefined,
-      // Sin límite, un Home Assistant trabado dejaba colgado todo el panel. Las órdenes pueden tardar más que una consulta.
-      signal: AbortSignal.timeout(endpoint.startsWith("/services/") ? 15_000 : 8_000),
-    });
-  } catch (err) {
-    throw new Error(err?.name === "TimeoutError" ? "Home Assistant no respondió a tiempo." : "No hay conexión con Home Assistant.");
-  }
-  if (!res.ok) throw new Error(`Home Assistant respondió ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  return res.json();
+const TIPOS = ["luz", "interruptor", "ventilador", "clima", "persiana", "cerradura", "camara", "sensor", "escena", "rutina"];
+
+function describir(d) {
+  const out = { id: d.entity_id, nombre: d.nombre, tipo: d.tipo, estado: estadoEnPalabras(d.dominio, d.estado) };
+  if (d.estado === "unavailable") return out;
+  if (d.dominio === "sensor") out.estado = `${d.estado}${d.unidad ? " " + d.unidad : ""}`;
+  if (d.dominio === "camera" || d.dominio === "scene" || d.dominio === "script") delete out.estado;
+  if (d.regulable && d.brillo != null && d.estado !== "off") out.brillo = `${d.brillo}%`;
+  if (d.dominio === "fan" && d.porcentaje != null) out.velocidad = `${d.porcentaje}%`;
+  if (d.dominio === "climate") { out.objetivo = d.objetivo; out.temperatura = d.actual; }
+  return out;
 }
 
-const DOMINIOS_UTILES = new Set(["light", "switch", "fan", "climate", "cover", "lock", "media_player", "sensor", "binary_sensor", "camera", "scene", "script", "vacuum", "input_boolean"]);
-
 export function homeAssistantTools() {
-  const { url, token } = config.homeAssistant;
-  if (!url || !token) return [];
+  if (!haConfigured()) return [];
   return [
     {
+      politica: "lectura",
       definition: {
         name: "casa_estado",
         description:
-          "Consulta el estado de los dispositivos de la casa en Home Assistant (luces, enchufes, ventiladores, aire, sensores, cámaras, cerraduras). Filtra por dominio o por texto en el nombre. Devuelve entity_id, nombre y estado.",
+          "Catálogo y estado real de la casa (Home Assistant) por espacios: luces, interruptores, ventiladores, aire, persianas, cerraduras, cámaras, sensores, escenas y rutinas. Filtra por espacio tal como lo diga la persona ('habitación principal', 'el baño', 'las habitaciones') o por tipo. Devuelve el id de cada aparato, que es lo que recibe casa_controlar. Solo existe lo que aparece aquí: si un aparato no sale, no está conectado y hay que decirlo así.",
         input_schema: {
           type: "object",
           properties: {
-            dominio: { type: "string", description: "Dominio a filtrar: light, switch, fan, climate, cover, lock, sensor, binary_sensor, media_player, camera, scene, script. Vacío = todos los útiles." },
-            buscar: { type: "string", description: "Texto a buscar en el nombre o entity_id (ej. 'sala', 'cuarto')" },
+            espacio: { type: "string", description: "Espacio o aparato a consultar. Vacío = toda la casa." },
+            tipo: { type: "string", enum: TIPOS, description: "Solo este tipo de aparato (opcional)." },
           },
           required: [],
         },
       },
-      async execute({ dominio, buscar }) {
-        const states = await ha("GET", "/states");
-        const q = (buscar || "").toLowerCase();
-        const out = states
-          .filter((s) => {
-            const dom = s.entity_id.split(".")[0];
-            if (dominio) return dom === dominio;
-            return DOMINIOS_UTILES.has(dom);
-          })
-          .filter((s) => !q || s.entity_id.toLowerCase().includes(q) || (s.attributes?.friendly_name || "").toLowerCase().includes(q))
-          .slice(0, 80)
-          .map((s) => ({
-            entity_id: s.entity_id,
-            nombre: s.attributes?.friendly_name || s.entity_id,
-            estado: s.state,
-            unidad: s.attributes?.unit_of_measurement || undefined,
-            temperatura: s.attributes?.temperature ?? undefined,
-            brillo: s.attributes?.brightness ?? undefined,
-          }));
-        return out.length ? JSON.stringify(out) : "No se encontraron dispositivos con ese filtro.";
+      async execute({ espacio, tipo }) {
+        const todos = await catalogo({ rutinas: true });
+        const vistos = buscar(todos, espacio || "").filter((d) => !tipo || d.tipo === tipo);
+        if (!vistos.length) {
+          const espacios = [...new Set(todos.map((d) => d.area))];
+          return `No hay aparatos conectados con ese filtro. ${espacios.length ? `Espacios con aparatos: ${espacios.join(", ")}.` : "Home Assistant no tiene aparatos."}`;
+        }
+        const porEspacio = new Map();
+        for (const d of vistos.slice(0, 120)) {
+          if (!porEspacio.has(d.area)) porEspacio.set(d.area, []);
+          porEspacio.get(d.area).push(describir(d));
+        }
+        return JSON.stringify({
+          lectura: conexion().modo === "en_vivo" ? "estado en vivo" : "consulta directa a Home Assistant",
+          espacios: [...porEspacio].map(([nombre, aparatos]) => ({ espacio: nombre, aparatos })),
+        });
       },
     },
     {
+      politica: "propia", // la puerta de autorización la registra con su resultado comprobado
       definition: {
         name: "casa_controlar",
         description:
-          "Ejecuta una acción sobre un dispositivo de la casa llamando un servicio de Home Assistant. Ejemplos: dominio 'light' servicio 'turn_on' con datos {brightness_pct: 50}; 'switch' 'turn_off'; 'climate' 'set_temperature' con datos {temperature: 22}; 'fan' 'set_percentage' con {percentage: 60}; 'lock' 'lock'; 'scene' 'turn_on'; 'script' 'turn_on'. Usa casa_estado antes si no conoces el entity_id exacto.",
+          "Pide una acción sobre aparatos de la casa. Solo existen las acciones de la lista y solo sobre aparatos del catálogo (casa_estado). Di a qué se aplica con 'dispositivos' (ids exactos), con 'espacios' (por nombre; se entiende que son sus luces salvo que indiques 'tipo') o con 'todas_las_luces'. Usa 'excepto' para dejar algo como está. Ejemplos: apagar las habitaciones menos el pasillo = {accion:'apagar', espacios:['habitaciones'], excepto:['pasillo']}; apagar todo = {accion:'apagar', todas_las_luces:true}. La respuesta trae el resultado COMPROBADO de cada aparato: repítelo tal cual, incluso si alguno no cambió o está sin conexión. Abrir una cerradura queda pendiente hasta que la persona lo apruebe en la pantalla.",
         input_schema: {
           type: "object",
           properties: {
-            dominio: { type: "string", description: "Dominio del servicio (light, switch, fan, climate, cover, lock, scene, script, media_player)" },
-            servicio: { type: "string", description: "Servicio a llamar (turn_on, turn_off, toggle, set_temperature, set_percentage, lock, unlock, open_cover, close_cover...)" },
-            entity_id: { type: "string", description: "Entity id objetivo, ej. light.sala. Varios separados por coma." },
-            datos: { type: "object", description: "Parámetros adicionales del servicio (opcional)" },
-            confirmado: { type: "boolean", description: "Solo para abrir una cerradura (lock.unlock / lock.open): true únicamente si el usuario acaba de confirmar de forma explícita que quiere abrir la puerta." },
+            accion: { type: "string", enum: Object.keys(ACCIONES_CASA), description: "encender, apagar o alternar (luces, interruptores, ventilador, aire; 'encender' también activa una escena o rutina dada en 'dispositivos'); brillo (valor 1 a 100, solo luces regulables); velocidad (ventilador, valor 0 a 100); temperatura (aire, valor 16 a 30); modo_clima (modo); persianas; cerrar_cerradura; abrir_cerradura." },
+            dispositivos: { type: "array", items: { type: "string" }, description: "Ids exactos del catálogo, ej. switch.iluminacion_pasillo_interruptor_1" },
+            espacios: { type: "array", items: { type: "string" }, description: "Espacios por nombre, como los dice la persona" },
+            todas_las_luces: { type: "boolean", description: "true = todas las luces de la casa" },
+            excepto: { type: "array", items: { type: "string" }, description: "Espacios o ids que se dejan como están" },
+            tipo: { type: "string", enum: ["luz", "interruptor", "ventilador", "clima", "todo"], description: "Con 'espacios': a qué tipo de aparato se aplica (por defecto, las luces)" },
+            valor: { type: "number", description: "Brillo, velocidad o temperatura, según la acción" },
+            modo: { type: "string", description: "Para modo_clima: cool, heat, fan_only, dry, auto u off" },
           },
-          required: ["dominio", "servicio", "entity_id"],
+          required: ["accion"],
         },
       },
-      async execute({ dominio, servicio, entity_id, datos, confirmado }, ctx = {}) {
-        if (dominio === "lock" && servicio !== "lock") {
-          if (ctx.role === "panel") return "ERROR: abrir la puerta no está permitido desde el panel de la casa. Se abre con la huella, el código o la app del celular.";
-          if (ctx.canal === "telegram") return "ERROR: abrir la puerta no está permitido por Telegram. Se abre con la huella, el código o desde la app de Jarvis.";
-          if (confirmado !== true) return "ERROR: abrir una cerradura requiere confirmación explícita. Pregunta al usuario si de verdad quiere abrir la puerta y, si dice que sí, repite con confirmado: true.";
-        }
-        const ids = entity_id.split(",").map((s) => s.trim()).filter(Boolean);
-        // La tablet la usa cualquiera: por voz puede lo mismo que con los botones (lista blanca de casa.js)
-        if (ctx.role === "panel") {
-          await controlar({ entity_ids: ids, servicio, datos });
-          return `Listo: ${servicio} ejecutado sobre ${ids.join(", ")}.`;
-        }
-        await ha("POST", `/services/${dominio}/${servicio}`, { entity_id: ids.length === 1 ? ids[0] : ids, ...(datos || {}) });
-        return `Listo: ${dominio}.${servicio} ejecutado sobre ${ids.join(", ")}.`;
+      async execute(input, ctx = {}) {
+        if (!Object.hasOwn(ACCIONES_CASA, String(input?.accion))) throw new Error(`La acción '${String(input?.accion).slice(0, 40)}' no existe. Acciones: ${Object.keys(ACCIONES_CASA).join(", ")}.`);
+        const { accion, dispositivos, espacios, todas_las_luces, excepto, tipo, valor, modo } = input;
+        return paraLaIA(await pedir(`casa.${accion}`, { dispositivos, espacios, todas_las_luces, excepto, tipo, valor, modo }, ctxDeHerramienta(ctx)));
       },
     },
   ];

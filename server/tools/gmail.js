@@ -1,5 +1,6 @@
 import { gmailApi } from "../google.js";
 import { config } from "../config.js";
+import { definir, pedir, paraLaIA, ctxDeHerramienta } from "../puerta.js";
 
 const b64url = (s) => Buffer.from(s, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromB64url = (s) => Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
@@ -128,34 +129,55 @@ export const gmailTools = [
     },
   },
   {
+    politica: "propia", // pasa por la puerta de autorización, que la registra
     definition: {
       name: "enviar_correo",
       description:
-        "Envía un correo desde la cuenta del usuario. REGLA: antes de llamarla, muestra al usuario destinatario, asunto y cuerpo completos y espera que diga explícitamente 'sí' o 'envíalo'. Solo entonces llama con confirmado=true.",
+        "Prepara el envío de un correo desde la cuenta del usuario. NO se envía al llamarla: queda una tarjeta en la pantalla con destinatario, asunto y cuerpo, y el correo sale solo cuando la persona toca «Aprobar». Llámala con el texto definitivo y dile que lo revise y lo apruebe. Tú no puedes aprobar ni dar el correo por enviado.",
       input_schema: {
         type: "object",
         properties: {
           para: { type: "string", description: "Correo(s) destinatario(s), separados por coma" },
           asunto: { type: "string" },
           cuerpo: { type: "string", description: "Cuerpo en texto plano, firmado por el usuario" },
-          confirmado: { type: "boolean", description: "true solo si el usuario confirmó explícitamente el envío en su último mensaje" },
         },
-        required: ["para", "asunto", "cuerpo", "confirmado"],
+        required: ["para", "asunto", "cuerpo"],
       },
     },
-    async execute({ para, asunto, cuerpo, confirmado }) {
-      if (!confirmado) return "ERROR: no se envió. Falta la confirmación explícita del usuario. Muéstrale el borrador y pregunta si lo envías.";
-      const mime = [
-        `To: ${para}`,
-        `Subject: =?UTF-8?B?${Buffer.from(asunto, "utf8").toString("base64")}?=`,
-        "MIME-Version: 1.0",
-        "Content-Type: text/plain; charset=UTF-8",
-        "Content-Transfer-Encoding: base64",
-        "",
-        Buffer.from(cuerpo, "utf8").toString("base64").replace(/(.{76})/g, "$1\r\n"),
-      ].join("\r\n");
-      const res = await gmailApi().users.messages.send({ userId: "me", requestBody: { raw: b64url(mime) } });
-      return `Correo enviado a ${para} (id ${res.data.id}).`;
+    async execute({ para, asunto, cuerpo }, ctx = {}) {
+      return paraLaIA(await pedir("correo.enviar", { para, asunto, cuerpo }, ctxDeHerramienta(ctx)));
     },
   },
 ];
+
+// Enviar un correo es una acción sensible: siempre espera la aprobación de una persona en la pantalla.
+definir({
+  nombre: "correo.enviar",
+  validar({ para, asunto, cuerpo }) {
+    const destinos = String(para || "").split(/[,;]/).map((d) => (/<([^<>]+)>\s*$/.exec(d)?.[1] || d).trim()).filter(Boolean);
+    if (!destinos.length || destinos.length > 10 || destinos.some((d) => !/^[^\s@<>,;:"'()]+@[^\s@<>,;:"'()]+\.[a-z]{2,}$/i.test(d))) {
+      throw new Error("Falta un destinatario válido: la dirección de correo completa (máximo 10).");
+    }
+    const titulo = String(asunto || "").replace(/[\r\n]+/g, " ").trim().slice(0, 250);
+    const texto = String(cuerpo || "").trim();
+    if (!titulo) throw new Error("Falta el asunto del correo.");
+    if (!texto) throw new Error("Falta el cuerpo del correo.");
+    if (texto.length > 20_000) throw new Error("El correo es demasiado largo para enviarlo desde aquí.");
+    return { para: destinos.join(", "), asunto: titulo, cuerpo: texto };
+  },
+  autorizar: () => "aprobacion",
+  resumen: ({ para, asunto, cuerpo }) => ({ objetivo: para, titulo: `Enviar correo a ${para}`, detalle: `Asunto: ${asunto}\n\n${cuerpo}` }),
+  async ejecutar({ para, asunto, cuerpo }) {
+    const mime = [
+      `To: ${para}`,
+      `Subject: =?UTF-8?B?${Buffer.from(asunto, "utf8").toString("base64")}?=`,
+      "MIME-Version: 1.0",
+      "Content-Type: text/plain; charset=UTF-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from(cuerpo, "utf8").toString("base64").replace(/(.{76})/g, "$1\r\n"),
+    ].join("\r\n");
+    const res = await gmailApi().users.messages.send({ userId: "me", requestBody: { raw: b64url(mime) } });
+    return { estado: "hecha", texto: `Correo enviado a ${para} (id ${res.data.id}).` };
+  },
+});
