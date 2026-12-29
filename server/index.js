@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
-import { runAgent } from "./agent.js";
+import { runAgent, estadoWeb } from "./agent.js";
 import { sessionStore } from "./memory.js";
 import { buildToolset } from "./tools/index.js";
 import * as googleAuth from "./google.js";
@@ -101,6 +101,7 @@ app.get("/api/health", requireAuth, (req, res) => {
     telegram: telegramListo(),
     bitacora: toolset.status.bitacora,
     cotizaciones: toolset.status.cotizaciones,
+    busquedaWeb: estadoWeb(),
     herramientas: toolset.names,
   });
 });

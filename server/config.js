@@ -38,7 +38,9 @@ export const config = {
 
   // Búsqueda en internet (la hace Anthropic; unos 10 USD por cada 1000 búsquedas). WEB_SEARCH=off la apaga.
   webSearch: !/^(off|0|false|no)$/i.test(env.WEB_SEARCH || ""),
-  country: env.COUNTRY || "CO",
+  // País para afinar la búsqueda (dos letras). El servicio no admite todos; "CO" lo rechaza, por eso va vacío:
+  // la ciudad y la zona horaria ya ubican los resultados.
+  country: (env.COUNTRY || "").trim().toUpperCase(),
 
   // Personalidad
   assistantName: env.ASSISTANT_NAME || "Jarvis",
