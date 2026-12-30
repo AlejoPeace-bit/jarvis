@@ -60,6 +60,11 @@ export function buildToolset(role = "admin", { canal = "", images = [], sesion =
       bitacora: tools.some((t) => t.definition.name === "bitacora_obra"),
       cotizaciones: tools.some((t) => t.definition.name === "cotizaciones"),
     },
+    /** ¿Esta llamada cambia algo (una luz, un evento, la lista) o solo consulta? Lo usa la pantalla para decir «Ejecutando». */
+    efecto(name, input) {
+      const tool = byName.get(name);
+      return Boolean(tool) && (tool.politica === "propia" || seAnota(tool, input));
+    },
     async execute(name, input) {
       const tool = byName.get(name);
       if (!tool) return { content: `ERROR: herramienta desconocida '${name}'.`, isError: true };

@@ -42,6 +42,38 @@ const ACTION_LABELS = {
   controlar_reproductor: "Reproductor",
 };
 
+// Lo que Jarvis está haciendo en cada conversación mientras responde. La pantalla lo consulta para que el
+// núcleo muestre «Procesando» o «Ejecutando» cuando de verdad ocurre, no por adivinanza.
+const EN_CURSO = {
+  casa_controlar: "Controlando la casa",
+  casa_estado: "Consultando la casa",
+  consultar_agenda: "Consultando la agenda",
+  crear_evento: "Agendando",
+  eliminar_evento: "Preparando el borrado",
+  buscar_correos: "Revisando el correo",
+  leer_correo: "Revisando el correo",
+  enviar_correo: "Preparando el correo",
+  ejecutar_flujo: "Ejecutando una automatización",
+  lista_mercado: "Actualizando la lista",
+  temporizador: "Ajustando el temporizador",
+  recordatorio: "Guardando el recordatorio",
+  clima: "Consultando el clima",
+  gasto_del_mes: "Consultando los gastos",
+  poner_video: "Buscando el video",
+  poner_podcast: "Buscando el podcast",
+  controlar_reproductor: "Controlando el reproductor",
+  historial_acciones: "Consultando el historial",
+};
+const actividad = new Map(); // sessionId → { fase: "procesando" | "ejecutando", etiqueta, desde }
+const marcar = (sessionId, fase, etiqueta = "") => actividad.set(sessionId, { fase, etiqueta, desde: Date.now() });
+/** Qué hace Jarvis ahora mismo en una conversación: { fase: "reposo" | "procesando" | "ejecutando", etiqueta }. */
+export function actividadDe(sessionId) {
+  const a = actividad.get(sessionId);
+  // Una respuesta nunca tarda tanto: si quedó una marca vieja (proceso interrumpido), no se muestra
+  if (!a || Date.now() - a.desde > 180_000) return { fase: "reposo", etiqueta: "" };
+  return { fase: a.fase, etiqueta: a.etiqueta };
+}
+
 const SERVIDOR = new Set(["server_tool_use", "web_search_tool_result"]);
 
 function textOf(content) {
@@ -139,6 +171,14 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
       : message,
   };
   let messages = [...history, entrada];
+  marcar(sessionId, "procesando");
+  try {
+    return await conversar();
+  } finally {
+    actividad.delete(sessionId);
+  }
+
+  async function conversar() {
   const actions = [];
   let fuentes = [];
   let media = null; // último video/audio/control pedido: lo ejecuta la app
@@ -202,6 +242,8 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
     const results = await Promise.all(
       toolUses.map(async (tu) => {
         const started = Date.now();
+        // Una acción con efecto se anuncia como «ejecutando»; una consulta sigue siendo parte de pensar la respuesta
+        marcar(sessionId, toolset.efecto?.(tu.name, tu.input) ? "ejecutando" : "procesando", EN_CURSO[tu.name] || "");
         const { content, isError, media: m, aprobacion } = await toolset.execute(tu.name, tu.input);
         if (m) media = m;
         if (aprobacion) aprobaciones.set(aprobacion.id, aprobacion);
@@ -215,6 +257,7 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
       }),
     );
     messages.push({ role: "user", content: results });
+    marcar(sessionId, "procesando");
 
     // Si el modelo escribió texto junto con la llamada, lo conservamos por si no hay más iteraciones
     finalText = textOf(response.content) || finalText;
@@ -230,4 +273,5 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
   sessionStore.set(sessionId, sinPensamiento(messages));
 
   return { reply: finalText, actions, media, fuentes, aprobaciones: [...aprobaciones.values()] };
+  }
 }

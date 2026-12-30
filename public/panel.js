@@ -24,17 +24,25 @@
     set rate(v) { localStorage.setItem("panel_rate", String(v)); },
   };
 
+  const BOTON = document.body.dataset.boton || "el orbe"; // cómo llama cada pantalla al botón para hablarle
+  const CENTRO = document.body.dataset.pantalla === "centro"; // el centro de control nuevo; el panel anterior no cambia de aspecto
   let assistantName = "Jarvis";
   let busy = false, serverVoice = false, wakeKey = "";
   let panelData = null;
 
-  const setState = (state, text) => {
+  // Estado visible de Jarvis. `clase` precisa el motivo cuando el aspecto del orbe no alcanza: "desconectado" o "ejecutando".
+  // Otras pantallas (el centro de control) lo reciben como evento y dibujan su propio núcleo.
+  let ui = { state: "", text: "", clase: "" };
+  const avisar = (nombre, detail) => document.dispatchEvent(new CustomEvent("jarvis:" + nombre, { detail }));
+  const setState = (state, text, clase = "") => {
     orb.className = "orb" + (state ? " " + state : "");
     if (text !== undefined) statusEl.textContent = text;
+    ui = { state: state || "", text: statusEl.textContent, clase };
+    avisar("estado", ui);
   };
   // Estado de descanso: "Listo" solo si de verdad hay conexión con la casa
   let casaCaida = false;
-  const reposo = (texto = "Listo") => (casaCaida ? setState("error", "Sin conexión con la casa") : setState("", texto));
+  const reposo = (texto = "Listo") => (casaCaida ? setState("error", "Sin conexión con la casa", "desconectado") : setState("", texto));
   const showTranscript = (user, bot, fuentes) => {
     transcript.innerHTML = "";
     if (user) { const u = document.createElement("span"); u.className = "u"; u.textContent = "“" + user + "”  "; transcript.appendChild(u); }
@@ -234,6 +242,7 @@
   function setEspacios(list) {
     espacios = Array.isArray(list) ? list : [];
     renderNav(); renderHomeCard();
+    avisar("casa", { espacios, caida: casaCaida });
     if (currentRoom) {
       if (espacios.some((e) => e.id === currentRoom)) renderRoom(); else showRoom(null);
     }
@@ -310,17 +319,20 @@
   let pending = 0;
   async function act(ids, servicio, datos, optimistic) {
     ids = [].concat(ids);
-    if (optimistic) { for (const e of espacios) for (const d of e.dispositivos) if (ids.includes(d.entity_id)) optimistic(d); renderRoom(); renderHomeCard(); }
+    if (optimistic) { for (const e of espacios) for (const d of e.dispositivos) if (ids.includes(d.entity_id)) optimistic(d); renderRoom(); renderHomeCard(); avisar("casa", { espacios, caida: casaCaida }); }
     pending++;
+    avisar("accion", { pendientes: pending });
     try {
       const r = await api("/api/casa", { entity_ids: ids, servicio, datos });
       pending--;
+      avisar("accion", { pendientes: pending });
       if (!pending) casaResponde(r.espacios);
       // El servidor comprueba cada aparato: si alguno no cambió o está sin conexión, se dice en vez de darlo por hecho
       if (r.aviso) { setState("error", r.aviso); setTimeout(() => reposo(), 4000); }
     } catch (err) {
       pending--;
-      setState("error", err.message);
+      avisar("accion", { pendientes: pending });
+      setState("error", err instanceof TypeError ? "Sin conexión con Jarvis" : err.message, err instanceof TypeError ? "desconectado" : "");
       setTimeout(() => reposo(), 3000);
       pollCasa();
     }
@@ -360,15 +372,25 @@
     return b;
   };
 
-  function tile(d) {
+  // Nombre de un aparato dentro de su espacio: si es la única luz y su nombre solo repite el del espacio
+  // («Iluminación Pasillo Interruptor 1», estando en Pasillo), se lee «Luz».
+  const llano = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  function etiqueta(d, e) {
+    if (!CENTRO || !e || d.tipo !== "luz" || e.dispositivos.filter((x) => x.tipo === "luz").length !== 1) return d.nombre;
+    const resto = ` ${llano(d.nombre)} `.replace(` ${llano(e.nombre)} `, " ").replace(/\b(iluminacion|luz|luces|lampara|interruptor|switch|\d+)\b/g, " ").trim();
+    return resto ? d.nombre : "Luz";
+  }
+
+  function tile(d, e) {
     const el = document.createElement("div");
+    const esLuz = CENTRO && d.tipo === "luz";
     const off = d.estado === "unavailable";
     const alerta = d.dominio === "binary_sensor" && d.estado === "on" && ["gas", "smoke", "moisture"].includes(d.clase);
     const abierto = (d.dominio === "lock" && d.estado === "unlocked") || (d.dominio === "binary_sensor" && d.estado === "on" && !alerta);
     el.className = "tile" + (isOn(d) && SWITCHABLE.concat("cover").includes(d.dominio) ? " on" : "") + (off ? " off" : "") + (alerta ? " alert" : "") + (abierto ? " warn" : "");
-    el.innerHTML = `<div class="t-top">${icon(iconFor(d))}<span class="t-big"></span></div><div class="t-name"></div><div class="t-state"></div><div class="t-ctl"></div>`;
-    el.querySelector(".t-name").textContent = d.nombre;
-    el.querySelector(".t-state").textContent = stateText(d);
+    el.innerHTML = `<div class="t-top">${icon(esLuz ? "light" : iconFor(d))}<span class="t-big"></span></div><div class="t-name"></div><div class="t-state"></div><div class="t-ctl"></div>`;
+    el.querySelector(".t-name").textContent = etiqueta(d, e);
+    el.querySelector(".t-state").textContent = esLuz && !sinDato(d) ? (isOn(d) ? "Encendida" : "Apagada") : stateText(d);
     const ctl = el.querySelector(".t-ctl");
     if (off) return el;
 
@@ -438,6 +460,20 @@
   }
   $("camFull").addEventListener("click", () => { $("camFull").hidden = true; });
 
+  /** Dirección local de la foto de un espacio; se descarga una sola vez por versión. Devuelve "" si no tiene o no cargó. */
+  function fotoDe(e) {
+    if (!e?.foto) return Promise.resolve("");
+    const key = e.id + "@" + e.foto;
+    if (!fotoCache.has(key)) {
+      fotoCache.set(key, (async () => {
+        if (DEMO) return e.foto;
+        const res = await fetch(`/api/espacio/${e.id}/foto`, { headers: { Authorization: "Bearer " + store.key } });
+        if (!res.ok) throw new Error("sin foto");
+        return URL.createObjectURL(await res.blob());
+      })().catch(() => { fotoCache.delete(key); return ""; }));
+    }
+    return fotoCache.get(key);
+  }
   async function setBackground(e) {
     const bg = $("roomBg");
     const key = e.id + "@" + (e.foto || "");
@@ -446,20 +482,8 @@
     const idx = Math.max(0, espacios.indexOf(e));
     bg.style.backgroundImage = "";
     bg.className = "room-bg g" + (idx % 5);
-    if (!e.foto) return;
-    try {
-      let url = fotoCache.get(key);
-      if (!url) {
-        if (DEMO) url = e.foto;
-        else {
-          const res = await fetch(`/api/espacio/${e.id}/foto`, { headers: { Authorization: "Bearer " + store.key } });
-          if (!res.ok) return;
-          url = URL.createObjectURL(await res.blob());
-        }
-        fotoCache.set(key, url);
-      }
-      if (bg.dataset.key === key) { bg.style.backgroundImage = `url("${url}")`; bg.classList.add("photo"); }
-    } catch {}
+    const url = await fotoDe(e);
+    if (url && bg.dataset.key === key) { bg.style.backgroundImage = `url("${url}")`; bg.classList.add("photo"); }
   }
 
   function renderRoom(first) {
@@ -497,7 +521,7 @@
         const t = camTile(d); tiles.appendChild(t);
         const img = t.querySelector("img");
         if (camsBefore.get(d.entity_id)) img.src = camsBefore.get(d.entity_id); else loadCam(img);
-      } else tiles.appendChild(tile(d));
+      } else tiles.appendChild(tile(d, e));
     }
     if (!tiles.children.length) tiles.innerHTML = '<p class="room-empty">Aún no hay aparatos en este espacio.</p>';
     if (first) $("room").querySelector(".room-inner").scrollTop = 0;
@@ -523,11 +547,13 @@
       renderTimers();
       reminders = panelData.recordatorios || [];
       renderReminders();
+      avisar("panel", { datos: panelData });
       if (!busy && !listening && !DEMO) reposo();
       ensureWakeWord();
     } catch (err) {
       if (!rechazo(err)) marcarCaida();
-      setState("error", err instanceof TypeError ? "Sin conexión con Jarvis" : err.message);
+      // Sin respuesta del servidor es una desconexión; una clave errada o una espera son errores
+      setState("error", err instanceof TypeError ? "Sin conexión con Jarvis" : err.message, err instanceof TypeError ? "desconectado" : "");
       if (/clave/i.test(err.message) || !store.key) dlg.showModal();
     }
   }
@@ -648,7 +674,7 @@
       const dia = d.toDateString() === hoy ? "" : d.toLocaleDateString("es-CO", { weekday: "short" }) + " ";
       const li = document.createElement("li");
       li.innerHTML = '<span class="r-when"></span><span class="r-text"></span>';
-      li.firstChild.textContent = "🔔 " + dia + hora;
+      li.firstChild.textContent = dia + hora; // la campana la pone la hoja de estilos de cada pantalla
       li.lastChild.textContent = r.texto;
       box.appendChild(li);
     }
@@ -684,8 +710,9 @@
     if (!$("alarm").hidden) stopAlarm();
     showTranscript(text, "");
     setState("thinking", "Pensando…");
+    const dejarDeSeguir = seguirActividad();
     try {
-      const data = await api("/api/chat", { message: text, sessionId: store.sessionId });
+      const data = await api("/api/chat", { message: text, sessionId: store.sessionId }).finally(dejarDeSeguir);
       showTranscript(text, data.reply, data.fuentes);
       const media = data.media || null;
       const after = () => {
@@ -699,11 +726,25 @@
       if (store.voiceOn) speak(data.reply, after); else { reposo(); after(); }
     } catch (err) {
       showTranscript(text, "⚠ " + err.message);
-      setState("error", "Error");
+      setState("error", err instanceof TypeError ? "Sin conexión con Jarvis" : "Error", err instanceof TypeError ? "desconectado" : "");
       setTimeout(() => { reposo(); afterTurn(); }, 2500);
     } finally {
       busy = false;
     }
+  }
+  // Mientras Jarvis responde, se le pregunta al servidor qué hace en este momento: pensar o ejecutar una acción.
+  // Así el estado que se muestra es el real y no una suposición.
+  function seguirActividad() {
+    if (DEMO) return () => {};
+    const t = setInterval(async () => {
+      try {
+        const a = await api("/api/actividad?sessionId=" + encodeURIComponent(store.sessionId));
+        if (!busy) return;
+        if (a.fase === "ejecutando") setState("thinking", (a.etiqueta || "Ejecutando") + "…", "ejecutando");
+        else if (a.fase === "procesando") setState("thinking", (a.etiqueta || "Pensando") + "…");
+      } catch {}
+    }, 700);
+    return () => clearInterval(t);
   }
   // cont = true: Jarvis acaba de responder y puede seguir la conversación sin que toquen el orbe.
   // Si en unos segundos nadie habla, vuelve al reposo en silencio.
@@ -713,7 +754,7 @@
     endConv = false;
     if (seguir) { startListening({ followUp: true }); return; }
     followUp = false;
-    if (!listening) reposo(wakeActive ? `Di “${assistantName}” o toca el orbe` : "Toca el orbe para hablar");
+    if (!listening) reposo(wakeActive ? `Di “${assistantName}” o toca ${BOTON}` : `Toca ${BOTON} para hablar`);
     wakeResume();
   }
 
@@ -804,6 +845,7 @@
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
         const rms = Math.sqrt(sum / data.length);
+        avisar("voz", { nivel: Math.min(1, rms / 0.12) }); // volumen real, para que el núcleo se mueva con la voz
         // El umbral se adapta al ruido del lugar: en silencio capta voz baja o lejana,
         // con televisor o ventilador no se queda grabando para siempre.
         smooth = smooth ? smooth * 0.7 + rms * 0.3 : rms;
@@ -870,10 +912,10 @@
       );
       await window.WebVoiceProcessor.WebVoiceProcessor.subscribe(wakeWorker);
       wakeActive = true;
-      setState("", `Di “${assistantName}” o toca el orbe`);
+      setState("", `Di “${assistantName}” o toca ${BOTON}`);
     } catch (err) {
       console.warn("Palabra de activación no disponible:", err);
-      setState("", "Toca el orbe para hablar");
+      setState("", `Toca ${BOTON} para hablar`);
     } finally {
       wakeLoading = false;
     }
@@ -1008,6 +1050,19 @@
   async function keepAwake() { try { await navigator.wakeLock?.request("screen"); } catch {} }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { keepAwake(); refresh(); } });
   keepAwake();
+
+  // Lo que otra pantalla necesita para dibujar la casa a su manera sin repetir esta lógica
+  window.JarvisPanel = {
+    get espacios() { return espacios; },
+    get caida() { return casaCaida; },
+    get datos() { return panelData; },
+    get estado() { return ui; },
+    get pendientes() { return pending; },
+    get demo() { return DEMO; },
+    SWITCHABLE, isOn, sinDato, act, toggle, showRoom, send, fotoDe, refresh,
+    sondear: pollCasa, // vuelve a preguntar cómo está la casa
+    hablar() { unlockAudio(); listening ? stopRecording() : startListening(); },
+  };
 
   if (!store.key && !DEMO) dlg.showModal();
   if (DEMO) setState("", "Demostración: toca los espacios");

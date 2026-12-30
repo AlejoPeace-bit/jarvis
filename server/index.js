@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
-import { runAgent, estadoWeb } from "./agent.js";
+import { runAgent, estadoWeb, actividadDe } from "./agent.js";
 import { sessionStore } from "./memory.js";
 import { buildToolset } from "./tools/index.js";
 import * as googleAuth from "./google.js";
@@ -153,6 +153,12 @@ app.post("/api/chat", requireAuth, rateLimit, express.json({ limit: "7mb" }), as
     const raw = err?.error?.error?.message || err?.message || "Error desconocido";
     res.status(500).json({ error: mensajeClaro(raw, err?.status) });
   }
+});
+
+// Qué hace Jarvis ahora en esta conversación: la pantalla lo consulta mientras espera la respuesta
+app.get("/api/actividad", requireAuth, (req, res) => {
+  const sid = typeof req.query.sessionId === "string" && /^[\w-]{1,64}$/.test(req.query.sessionId) ? sessionFor(req, req.query.sessionId) : "";
+  res.json(sid ? actividadDe(sid) : { fase: "reposo", etiqueta: "" });
 });
 
 app.post("/api/reset", requireAuth, (req, res) => {

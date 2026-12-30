@@ -77,6 +77,15 @@ Variables: `PANEL_PASSWORD` (obligatoria para el panel), `WEATHER_LAT/LON/PLACE`
 
 **Fully Kiosk recomendado:** URL de inicio `/panel.html`; activar "Autoplay media", "Enable Microphone"; "Keep screen on"; "Screen off schedule" de noche o "Motion detection" para encender la pantalla; PIN de administrador; desactivar barra de direcciones y gestos de salida.
 
+## Centro de control (pantalla nueva)
+
+`https://TU-DOMINIO/centro/`: la misma información y los mismos controles del panel, con la identidad visual nueva (ver `docs/identidad.md`). Usa la misma `PANEL_PASSWORD` y los mismos permisos. Está pensada para la tablet en horizontal y se adapta a vertical y a celular.
+
+- El núcleo de Jarvis muestra siete estados reales: en reposo, escuchando, procesando, respondiendo, ejecutando, error y desconectado. Tócalo para hablarle.
+- Cada espacio es una tarjeta con su foto. El botón de lámpara enciende o apaga sus luces; tocar la tarjeta abre el espacio con todos sus aparatos.
+- `centro/?demo` muestra una casa de ejemplo sin tocar nada real.
+- El panel anterior sigue en `/panel.html`. Para que la tablet abra la pantalla nueva, cambia la URL de inicio de Fully Kiosk a `/centro/`.
+
 ## Conectar tus flujos de n8n
 
 Cada flujo con un *Webhook* en n8n puede ser una herramienta. Defínelos en la variable `N8N_FLOWS` (JSON) o en el archivo `/data/flujos.json`:
