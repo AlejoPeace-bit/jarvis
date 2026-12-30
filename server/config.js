@@ -35,6 +35,8 @@ export const config = {
   anthropicApiKey: env.ANTHROPIC_API_KEY || "",
   model: env.CLAUDE_MODEL || "claude-sonnet-5-5",
   maxTokens: Number(env.MAX_TOKENS || 1500),
+  // La tablet es de toda la casa: su conversación se olvida tras estos minutos sin hablarle (0 = nunca)
+  panelConversacionMin: Number(env.PANEL_CONVERSACION_MIN ?? 30) || 0,
 
   // Búsqueda en internet (la hace Anthropic; unos 10 USD por cada 1000 búsquedas). WEB_SEARCH=off la apaga.
   webSearch: !/^(off|0|false|no)$/i.test(env.WEB_SEARCH || ""),

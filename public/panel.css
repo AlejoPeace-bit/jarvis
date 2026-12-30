@@ -247,3 +247,5 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 @media (orientation: portrait) {
   body.video-open .player-video { flex: none; aspect-ratio: 16 / 9; }
 }
+
+#vozMsg:empty { display: none; }

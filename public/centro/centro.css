@@ -304,3 +304,5 @@ dialog::backdrop { background: rgba(4, 5, 6, .72); backdrop-filter: blur(6px); -
   .room-open #roomsNav:not([hidden]) { left: 12px; right: 12px; top: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+#vozMsg:empty { display: none; }

@@ -286,9 +286,12 @@
   function pickVoice() {
     if (!voices.length) voices = synth.getVoices();
     if (store.voiceName) { const v = voices.find((x) => x.name === store.voiceName); if (v) return v; }
-    const prefs = [/es-US/i, /es-MX/i, /es-CO/i, /es-419/i, /es-ES/i, /^es/i];
+    // Primero la de Colombia y las demás de Latinoamérica; la de España solo si el aparato no tiene otra.
+    // Android entrega el idioma como «es_US», por eso se compara con el guion normal.
+    const idioma = (x) => String(x.lang || "").replace(/_/g, "-");
+    const prefs = [/^es-CO/i, /^es-MX/i, /^es-US/i, /^es-419/i, /^es-(?!ES)/i, /^es/i];
     for (const p of prefs) {
-      const v = voices.find((x) => p.test(x.lang) && /google|natural|neural|premium|enhanced/i.test(x.name)) || voices.find((x) => p.test(x.lang));
+      const v = voices.find((x) => p.test(idioma(x)) && /google|natural|neural|premium|enhanced|mejorad/i.test(x.name)) || voices.find((x) => p.test(idioma(x)));
       if (v) return v;
     }
     return null;
@@ -315,7 +318,7 @@
       if (idx >= parts.length) { done(); return; }
       const u = new SpeechSynthesisUtterance(parts[idx++].trim());
       if (voice) u.voice = voice;
-      u.lang = voice?.lang || "es-CO";
+      u.lang = (voice?.lang || "es-US").replace(/_/g, "-");
       u.rate = store.rate;
       u.pitch = 0.95;
       u.onend = next;
