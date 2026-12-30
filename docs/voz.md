@@ -242,5 +242,6 @@ Medido en el ensayo, con servicios simulados que tardan 140 ms por trozo: la voz
 
 **Con servicios reales:**
 
-- Google: se comprobó desde fuera cómo responde su servicio sin clave y con una clave inventada (rechaza con un error 400 `API_KEY_INVALID`). Esa comprobación corrigió un error: antes Jarvis lo habría mostrado como «el servicio falló» en vez de «clave rechazada».
+- Conexión y rechazo de clave, en los tres. Con claves inventadas y pasando por el propio código de Jarvis (la capa de voz y cada adaptador), se llamó a Azure, Google y ElevenLabs de verdad. Los tres respondieron, y cada uno rechaza una clave que no vale a su manera: Azure con 401 y sin cuerpo, Google con 400 `API_KEY_INVALID`, ElevenLabs con 400 `invalid_api_key` (401 si no llega ninguna clave). En los tres casos «Probar conexión» marca bien la conexión y señala la clave, y ninguna clave aparece en lo que ve la pantalla.
+- Esa comprobación corrigió un error con Google: antes Jarvis lo habría mostrado como «el servicio falló» en vez de «clave rechazada». Los servicios simulados de las pruebas responden ahora igual que los reales.
 - Nada más. Falta, con claves de verdad: que cada servicio acepte la clave, liste sus voces y genere audio; cómo suena cada voz; la espera real; el respaldo entre dos servicios reales; y todo ello en la tablet. Eso se confirma con «Probar conexión» en cada servicio, que hace esa prueba contra el servicio real y termina reproduciendo el audio en el aparato.

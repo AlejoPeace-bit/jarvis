@@ -357,13 +357,21 @@ test("los errores de cada servicio se traducen a su causa: clave, permiso, cuota
   let e = await voz.estado();
   assert.deepEqual([e.activa, e.servicios[1].estado, e.servicios[1].error], [false, "error", "Google rechazó la clave."]);
   await assert.rejects(voz.sintetizar("hola"), (err) => err.motivo === "clave");
+  // Azure contesta 401 sin cuerpo (también comprobado contra el servicio real)
   solo("azure");
   config.voz.azureKey = "clave-equivocada";
   e = await voz.estado();
   assert.equal(e.servicios[0].error, "Azure rechazó la clave, o la región no es la del recurso.");
+  // ElevenLabs contesta 400 con «invalid_api_key» (comprobado contra el servicio real): es un rechazo de clave,
+  // no un modelo que no sirve, así que no se reintenta con otros modelos
   solo("elevenlabs");
   config.voz.elevenKey = "clave-equivocada";
   assert.equal((await voz.estado()).servicios[2].error, "ElevenLabs rechazó la clave.");
+  falsa.pedidos.length = 0;
+  await assert.rejects(elevenlabs.sintetizar({ clave: "v-diego" }, "hola", { velocidad: 1 }, { espera: 3000 }), (err) => err.motivo === "clave" && err.http === 400);
+  assert.equal(falsa.pedidos.filter((p) => p.que === "rechazo").length, 1, "una clave rechazada no se reintenta con otro modelo");
+  const prueba = await voz.probar("elevenlabs");
+  assert.deepEqual(prueba.pasos.map((p) => [p.id, p.ok]), [["configuracion", true], ["conexion", true], ["clave", false]], "la prueba dice que conectó y que falló la clave");
 
   const casos = [
     ["azure", { estado: 403, cuerpo: { error: { code: "403", message: "Out of call volume quota. Quota will be replenished in 12 days." } } }, "limite", /agotó la cuota del plan/],

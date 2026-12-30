@@ -45,7 +45,7 @@ Simuladas, con los tres servicios imitados:
 
 Con servicios reales:
 
-- Se consultó el servicio de Google sin clave y con una clave inventada, para ver cómo responde de verdad. Rechaza la clave con un error 400 (`API_KEY_INVALID`), no con 401.
+- Con claves inventadas y pasando por el propio código de Jarvis, se llamó a los tres servicios de verdad. Los tres respondieron y rechazaron la clave, cada uno a su manera: Azure con 401 sin cuerpo, Google con 400 (`API_KEY_INVALID`), ElevenLabs con 400 (`invalid_api_key`). La prueba de conexión lo informa bien en los tres: conexión correcta, clave rechazada.
 - **Nada más se ha probado con servicios reales**: ni autenticación con una clave válida, ni la lista de voces, ni la generación de audio, ni la tablet. La integración no se da por terminada.
 
 ### Errores encontrados y corregidos en el camino

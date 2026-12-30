@@ -54,7 +54,8 @@ export async function vozFalsa({ audio = (t, v) => Buffer.from(`MP3:${v}:${t}`),
 
     // Azure
     if (url.pathname.startsWith("/cognitiveservices/")) {
-      if (req.headers["ocp-apim-subscription-key"] !== CLAVE) return json(401, { error: "clave" });
+      // Azure rechaza una clave que no vale con 401 y sin cuerpo (forma comprobada contra el servicio real)
+      if (req.headers["ocp-apim-subscription-key"] !== CLAVE) { pedidos.push({ servicio: "azure", que: "rechazo" }); res.writeHead(401); return res.end(); }
       if (url.pathname.endsWith("/voices/list")) { pedidos.push({ servicio: "azure", que: "voces" }); return json(200, AZURE); }
       pedidos.push({ servicio: "azure", que: "hablar", ssml: texto, formato: req.headers["x-microsoft-outputformat"], tipo: req.headers["content-type"], agente: req.headers["user-agent"] });
       if (opciones.sinAjustes && /<prosody|express-as/.test(texto)) return json(400, { error: "ssml" });
@@ -78,7 +79,9 @@ export async function vozFalsa({ audio = (t, v) => Buffer.from(`MP3:${v}:${t}`),
     }
     // ElevenLabs
     if (url.pathname === "/v2/voices" || url.pathname === "/v1/user/subscription" || url.pathname.startsWith("/v1/text-to-speech/")) {
-      if (req.headers["xi-api-key"] !== CLAVE) return json(401, { detail: { status: "invalid_api_key", message: "Invalid API key" } });
+      // ElevenLabs contesta 401 si no llega clave y 400 si la clave no vale (formas comprobadas contra el servicio real)
+      if (!req.headers["xi-api-key"]) return json(401, { detail: { type: "authentication_error", code: "unauthorized", message: "Neither authorization header nor xi-api-key received, please provide one.", status: "needs_authorization" } });
+      if (req.headers["xi-api-key"] !== CLAVE) { pedidos.push({ servicio: "elevenlabs", que: "rechazo" }); return json(400, { detail: { type: "authentication_error", code: "invalid_api_key", message: "API key is invalid.", status: "invalid_api_key", param: "api_key" } }); }
       if (url.pathname === "/v1/user/subscription") {
         pedidos.push({ servicio: "elevenlabs", que: "cuenta" });
         return json(200, { tier: opciones.planEleven, character_count: 1200, character_limit: opciones.planEleven === "free" ? 10000 : 275000, next_character_count_reset_unix: 1800000000, status: "active" });
