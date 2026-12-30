@@ -4,29 +4,33 @@ Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, c�
 
 ## Voz y conversación de la tablet (diciembre de 2026)
 
-Tras probar la pantalla nueva en la tablet se reportaron dos cosas: Jarvis empezaba cada respuesta corrigiendo un dato anterior «sin verificar», y la voz no sonaba latina.
+Tras probar la pantalla nueva en la tablet se reportó que las respuestas se reiniciaban o se corregían al comenzar («se está corrigiendo de una información sin verificar cada vez que le pregunto algo nuevo») y que la voz no sonaba latina.
 
-### Qué cambia
+### Causas encontradas y qué cambia
 
-- **Jarvis deja de corregirse sin motivo.** Del historial se quitan los resultados de las búsquedas en internet (pesan mucho), así que el modelo veía sus respuestas anteriores sin la búsqueda que las respaldó y las tomaba por datos sin comprobar. Las instrucciones ahora le explican que eso no se guarda y le piden no abrir una respuesta corrigiendo lo anterior, salvo que se lo pidan o tenga un dato comprobado que lo contradiga.
-- **La conversación de la tablet se olvida tras 30 minutos sin hablarle** (`PANEL_CONVERSACION_MIN`, 0 para nunca). La tablet es de toda la casa y antes arrastraba la misma conversación por días. El celular y Telegram conservan la suya. Una conversación de la tablet guardada por una versión anterior, sin fecha, empieza limpia.
-- **La tablet elige una voz latina.** Android entrega el idioma de cada voz como `es_US` y el código comparaba con `es-US`: no coincidía ninguna y quedaba la primera voz en español de la lista, que suele ser la de España. Ahora se comparan bien y el orden es Colombia, México, Estados Unidos, resto de Latinoamérica y, solo si no hay otra, España. Sin lista de voces se pide `es-US` en vez de `es-CO`.
-- **Ajustes permite escoger y probar la voz** entre las que el aparato tiene en español, en las dos pantallas. Si el aparato solo tiene la de España, Ajustes dice cómo instalar una latina.
+No se pudo oír la tablet ni reproducir con el modelo real, así que se cerraron todas las causas que el código permitía:
+
+1. **Se decía lo escrito antes de buscar.** Con la búsqueda en internet, la respuesta trae en un solo bloque lo que el modelo escribe antes de buscar («déjame revisar», o un dato de memoria) y la respuesta ya comprobada. Se decían las dos cosas seguidas. Ahora solo se dice y se guarda la respuesta final (`textOf` y `sinPensamiento` en `server/agent.js`), también cuando llega en varias partes.
+2. **El historial perdía la prueba de la búsqueda.** Los resultados de la búsqueda no se guardan (pesan mucho) y el modelo veía sus respuestas anteriores sin respaldo. Ahora queda anotado qué se buscó (`busquedas`) y el mensaje siguiente lleva una nota del sistema (`paraModelo`). Las instrucciones lo explican y piden consultar primero y hablar una sola vez (`server/prompt.js`).
+3. **La conversación de la tablet no se olvidaba nunca.** Ahora empieza limpia tras 30 minutos sin hablarle (`PANEL_CONVERSACION_MIN`, 0 para nunca). El celular y Telegram conservan la suya.
+4. **El motor de voz de la pantalla podía cortar y rearrancar.** En el ensayo con un aparato simulado, la versión anterior: cortaba la primera frase si el aparato tiene el vicio de matar la frase siguiente a una cancelación en vacío; partía «3.950 pesos» en dos frases («…en 3.» y «950 pesos.»); y al tocar para interrumpir seguía hablando con la frase siguiente mientras el micrófono grababa. Ahora cada respuesta lleva su número, no se cancela en vacío, una cifra o una abreviatura no parten la frase y una respuesta interrumpida no sigue (`speak`, `callar` y `enFrases` en `public/panel.js`).
+5. **La voz salía de España.** Android entrega el idioma de cada voz como `es_US` y el código comparaba con `es-US`: no coincidía ninguna y quedaba la primera voz en español de la lista. Confirmado en el ensayo con la versión anterior. Ahora se compara bien y se elige primero por calidad y después por acento (Colombia, resto de Latinoamérica, España). Sin lista de voces se pide `es-US`.
+6. **Ajustes permite escoger y probar la voz del aparato** en las dos pantallas.
 
 ### Archivos
 
-`server/prompt.js`, `server/memory.js`, `server/agent.js`, `server/config.js`, `public/panel.js`, `public/app.js`, `public/panel.html`, `public/panel.css`, `public/centro/index.html`, `public/centro/centro.css`, `.env.example`, `test/conversacion.test.js`.
+`server/agent.js`, `server/prompt.js`, `server/memory.js`, `server/config.js`, `public/panel.js`, `public/app.js`, `public/panel.html`, `public/panel.css`, `public/centro/index.html`, `public/centro/centro.css`, `.env.example`, `test/conversacion.test.js`.
 
 ### Pruebas
 
-- Pruebas automáticas: las anteriores más cinco nuevas (instrucciones, olvido a la media hora y no antes, el celular conserva su conversación, conversaciones guardadas sin fecha, formato del archivo).
-- En navegador, con voces simuladas, en `/centro/` y `/panel.html`: tablet Android con voz de España y de Estados Unidos, aparato solo con voz de España, navegador sin lista de voces, y iPhone con voces de Colombia, México y España. 33 comprobaciones.
+- Pruebas automáticas: 50 (40 anteriores y 10 nuevas en `test/conversacion.test.js`), en Node 22 y 24.
+- En navegador, con un sintetizador simulado que imita los vicios de los aparatos reales, en `/centro/` y `/panel.html`: 45 comprobaciones. Las del motor de voz fallan con la versión anterior y pasan con esta.
 
 ### Pendiente
 
-- **No se pudo reproducir la corrección con el modelo real** (aquí no hay clave del servicio): la causa se dedujo del código. Se confirma en la tablet.
+- **Confirmar en la tablet** que las respuestas ya no se reinician. Si vuelve a pasar, anotar la frase exacta que dice Jarvis.
 - No se sabe qué voces tiene instaladas la tablet; se ve al abrir Ajustes.
-- La voz sigue siendo la del aparato. Una voz natural generada en el servidor (fase 5) necesita una clave de un servicio de voz.
+- La voz sigue siendo la del aparato hasta que exista la voz natural generada en el servidor.
 
 ## Fase 2. Identidad visual (diciembre de 2026)
 

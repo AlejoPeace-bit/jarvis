@@ -76,12 +76,26 @@ export function actividadDe(sessionId) {
 
 const SERVIDOR = new Set(["server_tool_use", "web_search_tool_result"]);
 
+/** El texto que cuenta de una respuesta: con búsqueda web, solo lo escrito después del último resultado. */
+function bloquesFinales(content) {
+  const bloques = content || [];
+  let desde = 0;
+  bloques.forEach((b, i) => { if (SERVIDOR.has(b.type)) desde = i + 1; });
+  const finales = bloques.slice(desde).filter((b) => b.type === "text");
+  // Si después de buscar no dijo nada, vale lo que haya dicho antes
+  return finales.some((b) => b.text?.trim()) ? finales : bloques.filter((b) => b.type === "text");
+}
+
+/**
+ * Lo que Jarvis dice. Con búsqueda web el modelo a veces escribe antes de buscar («voy a revisar», o un dato
+ * de memoria) y luego responde con lo encontrado: dicho en voz alta suena a que arranca, se corta y se
+ * corrige. Por eso solo se dice la respuesta final.
+ */
 function textOf(content) {
   const bloques = content || [];
   // Con búsqueda web el texto llega partido en trozos (uno por cita): se pegan sin saltos
   const pegado = bloques.some((b) => SERVIDOR.has(b.type) || (b.type === "text" && b.citations?.length));
-  return bloques
-    .filter((b) => b.type === "text")
+  return bloquesFinales(bloques)
     .map((b) => b.text)
     .join(pegado ? "" : "\n")
     .trim();
@@ -102,6 +116,8 @@ function fuentesDe(content) {
  * Deja el historial en lo que vale la pena guardar: lo dicho y las herramientas propias.
  * Se quitan los bloques de razonamiento (van firmados para el turno que los creó), los resultados de la
  * búsqueda web (pesan mucho y solo sirven dentro del turno) y las fotos (se cambian por una nota).
+ * De cada búsqueda queda anotado qué se buscó (`busquedas`), para que más adelante el modelo sepa que esa
+ * respuesta sí se comprobó: sin eso la toma por un dato inventado y empieza la siguiente corrigiéndose.
  */
 export function sinPensamiento(messages) {
   const limpio = (messages || []).map((m) => {
@@ -114,20 +130,59 @@ export function sinPensamiento(messages) {
     }
     // Con búsqueda web el texto llega partido en trozos de una misma frase: se vuelven a unir
     const pegar = m.content.some((b) => SERVIDOR.has(b.type) || (b.type === "text" && b.citations?.length));
+    const finales = new Set(bloquesFinales(m.content));
+    const busquedas = [...(m.busquedas || [])];
     const content = [];
     for (const b of m.content) {
+      if (b.type === "server_tool_use" && b.name === "web_search") busquedas.push(String(b.input?.query || "").slice(0, 120));
       if (b.type === "thinking" || b.type === "redacted_thinking" || SERVIDOR.has(b.type)) continue;
       if (b.type !== "text") { content.push(b); continue; }
+      if (!finales.has(b)) continue; // lo escrito antes de buscar no se dijo: tampoco se guarda
       const previo = content[content.length - 1];
       if (pegar && previo?.type === "text") previo.text += b.text;
       else content.push({ type: "text", text: b.text });
     }
-    return { ...m, content };
+    const { busquedas: _, ...resto } = m;
+    return busquedas.length ? { ...resto, content, busquedas } : { ...resto, content };
   });
-  // Un mensaje del asistente que quedó vacío sobra si el siguiente también es suyo; si no, se deja una marca
-  return limpio
-    .filter((m, i) => !(m.role === "assistant" && Array.isArray(m.content) && !m.content.length && limpio[i + 1]?.role === "assistant"))
-    .map((m) => (m.role === "assistant" && Array.isArray(m.content) && !m.content.length ? { ...m, content: [{ type: "text", text: "…" }] } : m));
+  // Dos mensajes seguidos del asistente son partes de una misma respuesta (llegó con pausas): se unen en uno
+  const salida = [];
+  for (const m of limpio) {
+    const previo = salida[salida.length - 1];
+    if (!(m.role === "assistant" && previo?.role === "assistant" && Array.isArray(previo.content) && Array.isArray(m.content))) { salida.push(m); continue; }
+    const content = [...previo.content];
+    for (const b of m.content) {
+      const ultimo = content[content.length - 1];
+      if (b.type === "text" && ultimo?.type === "text") content[content.length - 1] = { ...ultimo, text: ultimo.text + b.text };
+      else content.push(b);
+    }
+    const busquedas = [...(previo.busquedas || []), ...(m.busquedas || [])];
+    salida[salida.length - 1] = busquedas.length ? { ...previo, content, busquedas } : { ...previo, content };
+  }
+  // Un mensaje del asistente no puede quedar vacío: se deja una marca
+  return salida.map((m) => (m.role === "assistant" && Array.isArray(m.content) && !m.content.length ? { ...m, content: [{ type: "text", text: "…" }] } : m));
+}
+
+const notaDeBusqueda = (consultas) => {
+  const que = [...new Set(consultas.filter(Boolean))].slice(0, 3).map((c) => `«${c}»`).join(", ");
+  return `[Nota del sistema, no la escribió la persona: tu respuesta anterior se apoyó en una búsqueda en internet${que ? ` (${que})` : ""}. Sus resultados no se guardan en este historial. No la menciones.]`;
+};
+
+/**
+ * El historial tal como lo recibe el modelo: sin las anotaciones propias (el servicio no las admite) y con
+ * una nota en el mensaje siguiente a cada respuesta que se apoyó en una búsqueda.
+ */
+export function paraModelo(messages) {
+  let pendientes = [];
+  return (messages || []).map((m) => {
+    const { busquedas, ...limpio } = m;
+    if (m.role === "assistant") { if (busquedas?.length) pendientes.push(...busquedas); return limpio; }
+    const conResultados = Array.isArray(m.content) && m.content.some((b) => b.type === "tool_result");
+    if (!pendientes.length || conResultados) return limpio; // la nota espera al siguiente mensaje de la persona
+    const nota = { type: "text", text: notaDeBusqueda(pendientes) };
+    pendientes = [];
+    return { ...limpio, content: Array.isArray(m.content) ? [nota, ...m.content] : [nota, { type: "text", text: String(m.content) }] };
+  });
 }
 
 // Búsqueda en internet: la hace el propio servicio de Anthropic. Si la organización la tiene desactivada,
@@ -186,6 +241,7 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
   let media = null; // último video/audio/control pedido: lo ejecuta la app
   const aprobaciones = new Map(); // acciones que esperan el toque de una persona: la app las muestra como tarjeta
   let finalText = "";
+  let enPausa = []; // lo ya recibido de una respuesta que llega en varias partes
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     const crear = () => client.messages.create({
@@ -193,7 +249,7 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
       max_tokens: config.maxTokens,
       system,
       tools: webActiva() ? [...toolset.definitions, herramientaWeb()] : toolset.definitions,
-      messages,
+      messages: paraModelo(messages),
     });
     const pedir = async () => {
       // Cada vuelta quita algo (el país, la ubicación o la búsqueda), así que termina en tres reintentos como mucho
@@ -232,11 +288,14 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
     const citadas = fuentesDe(response.content);
     if (citadas.length) fuentes = citadas;
 
-    // Una búsqueda larga puede llegar en dos partes: se devuelve tal cual y continúa
-    if (response.stop_reason === "pause_turn") { finalText = textOf(response.content) || finalText; continue; }
+    // Una búsqueda larga puede llegar en varias partes: se devuelve tal cual y continúa. El texto se arma
+    // con todas las partes juntas, para no perder el comienzo ni decir lo escrito antes de buscar.
+    const completo = [...enPausa, ...response.content];
+    if (response.stop_reason === "pause_turn") { enPausa = completo; finalText = textOf(completo) || finalText; continue; }
+    enPausa = [];
 
     if (response.stop_reason !== "tool_use") {
-      finalText = textOf(response.content);
+      finalText = textOf(completo);
       break;
     }
 
@@ -262,7 +321,7 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
     marcar(sessionId, "procesando");
 
     // Si el modelo escribió texto junto con la llamada, lo conservamos por si no hay más iteraciones
-    finalText = textOf(response.content) || finalText;
+    finalText = textOf(completo) || finalText;
   }
 
   if (!finalText) finalText = "Hice lo que pediste, pero me quedé sin palabras para resumirlo. ¿Quieres que lo repase?";

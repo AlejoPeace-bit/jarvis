@@ -717,7 +717,8 @@
       const data = await api("/api/chat", { message: text, sessionId: store.sessionId }).finally(dejarDeSeguir);
       showTranscript(text, data.reply, data.fuentes);
       const media = data.media || null;
-      const after = () => {
+      const after = (cortada) => {
+        if (cortada) { wakeResume(); return; } // otra voz (una alarma) la reemplazó: no sigue la conversación
         if (media) applyMedia(media);
         else if (pausedForListening) { pausedForListening = false; player.resume(); }
         // Conversación continua: tras responder vuelve a escuchar, salvo que haya puesto un video o un podcast
@@ -769,19 +770,17 @@
   const enEspanol = () => voices.filter((v) => /^es(-|$)/i.test(idiomaDe(v)));
   const esLatina = (v) => !/^es(-ES)?$/i.test(idiomaDe(v));
   const loadVoices = () => { voices = synth ? synth.getVoices() : []; pintarVoces(); };
-  // Primero la de Colombia y las demás de Latinoamérica; la de España solo si el aparato no tiene otra
+  // Primero la calidad y después el acento: una voz mejorada gana aunque no sea latina; entre voces de la
+  // misma calidad, Colombia, luego el resto de Latinoamérica y al final España.
   const ORDEN_VOZ = [/^es-CO/i, /^es-MX/i, /^es-US/i, /^es-419/i, /^es-(?!ES)/i, /^es/i];
+  const esMejorada = (v) => /natural|neural|premium|enhanced|mejorad|siri/i.test(v.name || "");
+  const puestoDeAcento = (v) => { const i = ORDEN_VOZ.findIndex((p) => p.test(idiomaDe(v))); return i < 0 ? ORDEN_VOZ.length : i; };
   function pickVoice(elegida = store.voz) {
     if (!voices.length) voices = synth ? synth.getVoices() : [];
     const es = enEspanol();
     const fija = elegida && es.find((v) => vozId(v) === elegida);
     if (fija) return fija;
-    for (const p of ORDEN_VOZ) {
-      const deEsa = es.filter((v) => p.test(idiomaDe(v)));
-      const v = deEsa.find((x) => /google|natural|neural|premium|enhanced|mejorad/i.test(x.name)) || deEsa[0];
-      if (v) return v;
-    }
-    return null;
+    return [...es].sort((a, b) => esMejorada(b) - esMejorada(a) || puestoDeAcento(a) - puestoDeAcento(b))[0] || null;
   }
   const regiones = (() => { try { return new Intl.DisplayNames(["es"], { type: "region" }); } catch { return null; } })();
   function nombreDeVoz(v) {
@@ -794,10 +793,10 @@
   function pintarVoces() {
     const sel = $("setVoz");
     if (!sel) return;
-    const es = enEspanol().sort((a, b) => esLatina(b) - esLatina(a));
+    const es = enEspanol().sort((a, b) => esMejorada(b) - esMejorada(a) || puestoDeAcento(a) - puestoDeAcento(b));
     sel.innerHTML = "";
     const auto = document.createElement("option");
-    auto.value = ""; auto.textContent = "Automática (latina si este aparato la tiene)";
+    auto.value = ""; auto.textContent = "Automática (la mejor de este aparato, latina si la hay)";
     sel.appendChild(auto);
     for (const v of es) { const o = document.createElement("option"); o.value = vozId(v); o.textContent = nombreDeVoz(v); sel.appendChild(o); }
     sel.value = es.some((v) => vozId(v) === store.voz) ? store.voz : "";
@@ -809,25 +808,59 @@
   }
   if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
   const cleanForSpeech = (t) => t.replace(/https?:\/\/\S+/g, "un enlace").replace(/[*_#`>~]/g, "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").replace(/\s+/g, " ").trim();
+  // Parte un texto en frases para decirlas una por una. Un punto dentro de una cifra («3.950») o tras una
+  // abreviatura («Sr. Pérez», «p. m.») no corta: partir ahí suena a que la frase arranca dos veces.
+  function enFrases(t) {
+    const frases = [];
+    const corte = /[.!?…]+\s+/g;
+    let inicio = 0, m;
+    while ((m = corte.exec(t))) {
+      const previa = t.slice(inicio, m.index);
+      if (m[0].trim() === "." && /(^|\s)\S{1,2}$/.test(previa)) continue;
+      if (!/[A-ZÁÉÍÓÚÑ¿¡"«\d]/.test(t[corte.lastIndex] || "")) continue;
+      frases.push(t.slice(inicio, corte.lastIndex)); inicio = corte.lastIndex;
+    }
+    if (inicio < t.length) frases.push(t.slice(inicio));
+    return frases.map((f) => f.trim()).filter(Boolean);
+  }
   let vozDePrueba = null, velocidadDePrueba = null; // lo elegido en Ajustes mientras se prueba, antes de guardar
+  // Cada respuesta lleva su número. Si la interrumpen o llega otra, lo que quedaba de la anterior no sigue
+  // hablando. `alCortar` es lo que la respuesta en curso necesita cerrar si la cortan.
+  let turnoVoz = 0, alCortar = null;
+  function callar({ avisar: avisarCorte = true } = {}) {
+    turnoVoz++;
+    try { if (synth && (synth.speaking || synth.pending)) synth.cancel(); } catch {}
+    const f = alCortar; alCortar = null;
+    if (f && avisarCorte) f();
+  }
+  // `after(cortada)`: se llama una sola vez, al terminar de hablar o, con `cortada = true`, si otra voz la reemplaza
   function speak(text, after) {
-    const done = () => { reposo(); if (after) after(); };
+    callar();
+    const turno = turnoVoz;
+    let cerrado = false;
+    const done = () => { if (cerrado || turno !== turnoVoz) return; cerrado = true; alCortar = null; reposo(); if (after) after(false); };
+    alCortar = () => { if (cerrado) return; cerrado = true; if (after) after(true); };
     if (!synth || !text) { done(); return; }
-    synth.cancel();
-    const parts = cleanForSpeech(text).match(/[^.!?…]+[.!?…]*/g) || [text];
+    const parts = enFrases(cleanForSpeech(text));
+    if (!parts.length) { done(); return; }
     const voice = pickVoice(vozDePrueba ?? store.voz);
     let idx = 0;
     setState("speaking", "Hablando…");
     const next = () => {
+      if (turno !== turnoVoz) return;
       if (idx >= parts.length) { done(); return; }
-      const u = new SpeechSynthesisUtterance(parts[idx++].trim());
+      const u = new SpeechSynthesisUtterance(parts[idx++]);
       if (voice) u.voice = voice;
       // Sin lista de voces se pide español latino: con «es-CO», que casi ningún aparato trae, suele salir el de España
       u.lang = (voice && idiomaDe(voice)) || "es-US"; u.rate = velocidadDePrueba ?? store.rate; u.pitch = 0.95;
-      u.onend = next; u.onerror = next;
+      // Algunos aparatos avisan dos veces el final de una frase (fin y error): solo cuenta el primero
+      let avanzo = false;
+      const sigue = () => { if (avanzo) return; avanzo = true; next(); };
+      u.onend = sigue; u.onerror = sigue;
       synth.speak(u);
     };
-    next();
+    // Tras cancelar, algunos Android se comen el arranque de la frase siguiente: se les da un respiro
+    if (synth.speaking || synth.pending) setTimeout(next, 120); else next();
   }
 
   // ---------- Micrófono: grabar + Whisper en el servidor ----------
@@ -841,7 +874,7 @@
     if (DEMO) { setState("", "En la demostración Jarvis no escucha. Abre el panel sin “?demo” para hablarle"); return; }
     if (!canRecord) { setState("error", "Este navegador no deja usar el micrófono"); return; }
     if (!serverVoice) { setState("error", "Falta la voz del servidor (GROQ_API_KEY)"); return; }
-    if (synth?.speaking) synth.cancel();
+    callar({ avisar: false }); // si Jarvis estaba hablando, se calla de verdad: no sigue con la frase siguiente
     if (player.isPlaying()) { player.pause(); pausedForListening = true; }
     wakePause();
     try {

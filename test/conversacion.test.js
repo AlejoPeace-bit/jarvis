@@ -79,3 +79,93 @@ test("la fecha de último uso se guarda aparte y nunca se confunde con una conve
   assert.equal(typeof archivo["@vistos"]["panel-sala"], "number");
   assert.doesNotMatch("@vistos", /^[\w-]{1,64}$/, "ningún nombre de conversación admitido puede pisarla");
 });
+
+// ---------- Respuestas que arrancan, se cortan y se corrigen ----------
+const { sinPensamiento, paraModelo } = await import("../server/agent.js");
+const buscar = (id, consulta) => [
+  { type: "server_tool_use", id, name: "web_search", input: { query: consulta } },
+  { type: "web_search_tool_result", tool_use_id: id, content: [{ type: "web_search_result", url: "https://ejemplo.co/x", title: "X", encrypted_content: "PESADO" }] },
+];
+/** Un modelo de mentira que devuelve respuestas completas, una por llamada. */
+const guion = (respuestas) => {
+  const vistos = [];
+  return { vistos, messages: { async create(req) { vistos.push(structuredClone(req.messages)); return respuestas.shift(); } } };
+};
+
+test("con búsqueda en internet solo se dice la respuesta final, no lo escrito antes de buscar", async () => {
+  config.webSearch = true;
+  try {
+    const m = guion([
+      { stop_reason: "end_turn", content: [
+        { type: "text", text: "No tengo ese dato verificado, creo que ronda los cuatro mil cien. Déjame buscarlo." },
+        ...buscar("s1", "dólar hoy Colombia"),
+        { type: "text", text: "El dólar cerró hoy en " },
+        { type: "text", text: "tres mil novecientos cincuenta pesos", citations: [{ type: "web_search_result_location", url: "https://ejemplo.co/x", title: "X", encrypted_index: "i" }] },
+        { type: "text", text: "." },
+      ] },
+      { stop_reason: "end_turn", content: [{ type: "text", text: "Hace veintiocho grados." }] },
+    ]);
+    const deps = { client: m, toolset: toolset("panel"), system: "s" };
+    const uno = await runAgent({ sessionId: "panel-busca", message: "¿a cómo está el dólar?", role: "panel" }, deps);
+    assert.equal(uno.reply, "El dólar cerró hoy en tres mil novecientos cincuenta pesos.");
+
+    // En el historial queda lo que se dijo y qué se buscó, sin los resultados
+    const guardado = sessionStore.get("panel-busca");
+    assert.deepEqual(guardado[1], { role: "assistant", content: [{ type: "text", text: "El dólar cerró hoy en tres mil novecientos cincuenta pesos." }], busquedas: ["dólar hoy Colombia"] });
+    assert.ok(!JSON.stringify(guardado).includes("PESADO") && !JSON.stringify(guardado).includes("Déjame buscarlo"));
+
+    // En la pregunta siguiente el modelo recibe la nota de que aquello sí se comprobó, y nada que el servicio rechace
+    await runAgent({ sessionId: "panel-busca", message: "¿y el clima?", role: "panel" }, deps);
+    const enviado = m.vistos[1];
+    assert.ok(enviado.every((x) => !("busquedas" in x)), "la anotación propia no viaja al servicio");
+    assert.equal(enviado[2].role, "user");
+    assert.match(enviado[2].content[0].text, /^\[Nota del sistema.*se apoyó en una búsqueda en internet \(«dólar hoy Colombia»\)/);
+    assert.deepEqual(enviado[2].content[1], { type: "text", text: "¿y el clima?" });
+    // La nota no se queda pegada a la pregunta en lo guardado
+    assert.equal(sessionStore.get("panel-busca")[2].content, "¿y el clima?");
+  } finally { config.webSearch = false; }
+});
+
+test("una respuesta que llega en dos partes se dice entera y una sola vez", async () => {
+  config.webSearch = true;
+  try {
+    const m = guion([
+      { stop_reason: "pause_turn", content: [{ type: "text", text: "Reviso." }, ...buscar("s1", "resultado del partido"), { type: "text", text: "El partido terminó " }] },
+      { stop_reason: "end_turn", content: [{ type: "text", text: "dos a uno." }] },
+    ]);
+    const out = await runAgent({ sessionId: "panel-partes", message: "¿cómo quedó el partido?", role: "panel" }, { client: m, toolset: toolset("panel"), system: "s" });
+    assert.equal(out.reply, "El partido terminó dos a uno.");
+    const guardado = sessionStore.get("panel-partes");
+    assert.deepEqual(guardado.at(-1).busquedas, ["resultado del partido"]);
+    assert.ok(!JSON.stringify(guardado).includes("Reviso."));
+  } finally { config.webSearch = false; }
+});
+
+test("si después de buscar no dice nada, vale lo que dijo antes; sin búsqueda nada cambia", () => {
+  const soloAntes = sinPensamiento([{ role: "assistant", content: [{ type: "text", text: "No encontré nada." }, ...buscar("s1", "x")] }]);
+  assert.deepEqual(soloAntes[0].content, [{ type: "text", text: "No encontré nada." }]);
+  const normal = [{ role: "user", content: "hola" }, { role: "assistant", content: [{ type: "text", text: "Hola." }] }];
+  assert.deepEqual(sinPensamiento(normal), normal);
+  assert.deepEqual(paraModelo(normal), normal);
+});
+
+test("la nota de búsqueda espera al siguiente mensaje de la persona y no toca los resultados de herramientas", () => {
+  const resultado = { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] };
+  const enviado = paraModelo([
+    { role: "user", content: "pregunta" },
+    { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "clima", input: {} }], busquedas: ["a", "a", "b"] },
+    resultado,
+    { role: "assistant", content: [{ type: "text", text: "Respuesta." }] },
+    { role: "user", content: "otra" },
+  ]);
+  assert.deepEqual(enviado[2], resultado);
+  assert.match(enviado[4].content[0].text, /\(«a», «b»\)/);
+  assert.equal(enviado[4].content[1].text, "otra");
+});
+
+test("las instrucciones piden consultar primero y hablar una sola vez", () => {
+  const texto = buildSystemPrompt(toolset("panel"));
+  assert.match(texto, /UNA SOLA RESPUESTA/);
+  assert.match(texto, /Primero consulta, después habla/);
+  assert.match(texto, /nota del sistema entre corchetes/);
+});
