@@ -108,7 +108,7 @@
     let turno = 0, alCortar = null, hablandoAhora = false;
     let fuentes = [], abortar = null, pararVigia = null, relojNivel = null, guardiaAparato = 0;
     let servidor = null, cargando = null;
-    let enfriar = 0, ultima = null, fallo = "";
+    let enfriar = 0, ultima = null, fallo = "", aviso = null;
 
     // ---------- estado del servidor ----------
     const cabeceras = () => ({ "Content-Type": "application/json", Authorization: "Bearer " + o.clave() });
@@ -195,7 +195,12 @@
       // Si la voz natural no está, cada tanto se vuelve a preguntar por ella sin demorar esta respuesta
       if (!servidor?.activa && Date.now() - ultimaCarga > 300_000) cargar();
       // Cuánto tardó en empezar a sonar: es la espera que de verdad se nota
-      const marcar = (motor) => { if (marcada || extra.motor) return; marcada = true; ultima = { ms: Math.round(performance.now() - t0), motor }; };
+      const marcar = (motor) => {
+        if (marcada) return; marcada = true;
+        const ms = Math.round(performance.now() - t0);
+        if (extra.alSonar) extra.alSonar(ms, motor);
+        if (!extra.motor) ultima = { ms, motor };
+      };
       const conAparato = (lista, pausa) => decirConAparato(lista, mio, fin, extra, marcar, pausa);
       if (extra.motor ? extra.motor === "natural" : naturalLista()) {
         // Una muestra de Ajustes va en una sola petición: suena más pareja y gasta menos peticiones del servicio
@@ -245,11 +250,24 @@
           const j = await res.json().catch(() => ({}));
           const e = new Error(j.error || `El servidor respondió ${res.status}.`); e.motivo = j.motivo || "servicio"; throw e;
         }
+        // Si el servicio principal falló y habló el de respaldo, el servidor lo dice; el audio es uno solo
+        if (res.headers.get("X-Voz-Respaldo") && !extra.motor) alRespaldo(res.headers.get("X-Voz-Respaldo"), res.headers.get("X-Voz"), res.headers.get("X-Voz-Aviso"));
         return await decodificar(ctx, await res.arrayBuffer());
       } catch (err) {
         if (err?.name === "AbortError" && !corte.aborted) { const e = new Error("La voz natural tardó demasiado."); e.motivo = "lenta"; throw e; }
         throw err;
       } finally { clearTimeout(reloj); corte.removeEventListener("abort", enlazar); }
+    }
+
+    // Avisa una sola vez por tropiezo que está hablando la voz de respaldo, sin interrumpir lo que suena
+    function alRespaldo(de, vozUsada, mensaje) {
+      let texto = "";
+      try { texto = decodeURIComponent(mensaje || ""); } catch {}
+      const nuevo = !aviso || Date.now() - aviso.cuando > 60_000;
+      aviso = { de, voz: vozUsada, texto: texto || "La voz principal falló y habló la de respaldo.", cuando: Date.now() };
+      if (!nuevo) return;
+      if (hablandoAhora) o.estado("speaking", "Hablando con la voz de respaldo…");
+      if (dlg?.open) pintar();
     }
 
     function decirNatural(trozos, mio, fin, extra, marcar, respaldo) {
@@ -259,7 +277,8 @@
       abortar = () => control.abort();
       const pedidos = [];
       // Se piden hasta tres trozos por delante: mientras suena uno, el siguiente ya viene en camino
-      const pedir = (k) => pedidos[k] || (pedidos[k] = audioDe(ctx, trozos[k], extra, control.signal, k === 0 ? 7000 : 12000));
+      // El primer trozo espera un poco más que antes: el servidor puede necesitar ese tiempo para pasar al servicio de respaldo
+      const pedir = (k) => pedidos[k] || (pedidos[k] = audioDe(ctx, trozos[k], extra, control.signal, k === 0 ? 8000 : 12000));
       const adelantar = (k) => { for (let j = k; j < Math.min(trozos.length, k + 3); j++) pedir(j).catch(() => {}); };
       const { entrada, medidor, datos } = salida(ctx);
       clearInterval(relojNivel);
@@ -281,6 +300,7 @@
           fallo = err.message || "La voz natural no respondió.";
           if (!extra.motor && err.motivo !== "bloqueado") enfriar = Date.now() + (["tope", "clave", "sin_servicio"].includes(err.motivo) ? 600_000 : 60_000);
           if (extra.alFallar) extra.alFallar(fallo);
+          else o.estado("speaking", "Hablando con la voz de este aparato…");
           respaldo(trozos.slice(i));
           return;
         }
@@ -378,13 +398,21 @@
     const SERVICIO = { azure: "Azure", google: "Google", elevenlabs: "ElevenLabs" };
     const ESTILOS = { chat: "Conversación", cheerful: "Alegre", calm: "Sereno", friendly: "Cercano", hopeful: "Optimista", sad: "Triste", excited: "Entusiasta", serious: "Serio", gentle: "Suave", empathetic: "Empático", newscast: "Noticiero", customerservice: "Atención al cliente", assistant: "Asistente", whispering: "Susurro" };
     const AJUSTES = { velocidad: 1, tono: 0, estilo: "", estabilidad: null, expresividad: null };
+    const PASOS = { configuracion: "Configuración", conexion: "Conexión", clave: "Clave", voces: "Voces", plan: "Plan", audio: "Audio generado", sonido: "Sonido en este aparato" };
+    const PESTANAS = [["voz", "Voz"], ["proveedores", "Proveedores"], ["consumo", "Consumo"]];
+    const miles = (n) => (Number(n) || 0).toLocaleString("es-CO");
+    const nombreDe = (id) => SERVICIO[id] || id;
     let dlg = null, piezas = {}, borrador = null, verTodas = false, verAparato = false, sonando = "", tocado = false;
+    let pestana = "voz", filtro = { servicio: "", genero: "masculina" }, pruebas = {}, confirmar = 0;
 
     // Una voz multilingüe no es de ese país: habla español con ese acento. Se dice tal cual.
     const dondeDe = (v) => (v.nativa === false ? `Multilingüe, acento de ${v.pais || "Latinoamérica"}` : v.pais || "Español");
     function resumen() {
       const v = servidor?.activa && local.motor === "natural" ? enUso() : null;
-      if (v) return `${v.nombre} · ${dondeDe(v)} · ${v.etiqueta} (${SERVICIO[v.servicio] || v.servicio})`;
+      if (v) {
+        const otro = servidor.respaldo?.servicio && servidor.respaldo.voz ? `. Respaldo: ${nombreDe(servidor.respaldo.servicio)}` : "";
+        return `${v.nombre} · ${dondeDe(v)} · ${v.etiqueta} (${nombreDe(v.servicio)})${otro}`;
+      }
       const a = vozDelAparato();
       const base = a && paisDe(a) ? `Voz de este aparato · Español de ${paisDe(a)}` : "Voz de este aparato";
       return servidor?.activa ? base : `${base}. La voz natural no está conectada.`;
@@ -401,12 +429,21 @@
     const extraDe = (b) => (b.tipo === "natural"
       ? { motor: "natural", voz: b.id, ajustes: b.ajustes }
       : { motor: "aparato", vozAparato: b.id, velocidad: b.ajustes.velocidad, tono: b.ajustes.tono });
+    async function enviar(ruta, cuerpo) {
+      const res = await fetch(ruta, { method: "POST", headers: cabeceras(), body: JSON.stringify(cuerpo) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || `El servidor respondió ${res.status}.`);
+      return j;
+    }
+    const porQue = (err) => (err instanceof TypeError ? "sin conexión con Jarvis." : err.message);
 
     function construir() {
       const p = piezas;
       p.estado = h("p", { clase: "vz-nota", id: "vzEstado" });
+      p.filtros = h("div", { clase: "vz-filtros", id: "vzFiltros" });
       p.lista = h("div", { clase: "vz-lista", id: "vzLista" });
       p.ajustes = h("div", { clase: "vz-ajustes", id: "vzAjustes" });
+      p.notaVoz = h("p", { clase: "vz-nota", id: "vzNotaVoz" });
       p.interrumpir = h("input", { type: "checkbox", id: "vzInterrumpir", alChange: alCambiarInterrumpir });
       p.notaInterrumpir = h("p", { clase: "vz-nota", id: "vzInterrumpirNota" });
       p.calibrar = h("button", { type: "button", clase: "vz-b vz-chico", id: "vzCalibrar", texto: "Medir de nuevo", alClick: () => medirEco() });
@@ -414,60 +451,96 @@
       p.msg = h("p", { clase: "vz-nota vz-msg", id: "vzMsg", role: "status" });
       p.probar = h("button", { type: "button", clase: "vz-b", id: "vzProbar", texto: "Escuchar la muestra", alClick: () => escuchar("prueba") });
       p.guardar = h("button", { type: "button", clase: "vz-b vz-si", id: "vzGuardar", texto: "Guardar", alClick: guardar });
+      p.restaurar = h("button", { type: "button", clase: "vz-mas", id: "vzRestaurar", texto: "Restaurar la voz recomendada", alClick: restaurar });
+      p.proveedores = h("div", { clase: "vz-provs", id: "vzProveedores" });
+      p.consumo = h("div", { clase: "vz-usos", id: "vzConsumo" });
+      p.paneles = {
+        voz: h("div", { clase: "vz-cols", id: "vzPanelVoz", role: "tabpanel", "aria-labelledby": "vzTabVoz" },
+          h("div", { clase: "vz-col" }, h("h3", { texto: "Voces" }), p.filtros, p.lista),
+          h("div", { clase: "vz-col" },
+            h("h3", { texto: "Cómo suena" }), p.ajustes, p.notaVoz,
+            h("h3", { texto: "Interrupción" }),
+            h("label", { clase: "vz-fila" }, p.interrumpir, h("span", { texto: "Callar a Jarvis cuando le hable encima" })),
+            p.notaInterrumpir, p.calibrar,
+            p.demora,
+            h("div", { clase: "vz-pie" }, p.probar, p.guardar),
+            p.restaurar)),
+        proveedores: h("div", { clase: "vz-panel", id: "vzPanelProveedores", role: "tabpanel", "aria-labelledby": "vzTabProveedores" }, p.proveedores),
+        consumo: h("div", { clase: "vz-panel", id: "vzPanelConsumo", role: "tabpanel", "aria-labelledby": "vzTabConsumo" }, p.consumo),
+      };
+      p.pestanas = PESTANAS.map(([id, nombre]) => h("button", { type: "button", role: "tab", clase: "vz-pestana", id: "vzTab" + id[0].toUpperCase() + id.slice(1), texto: nombre, alClick: () => { pestana = id; pintar(); if (id !== "voz") cargar().then(() => dlg.open && pintar()); } }));
       dlg = h("dialog", { id: "vozIdentidad", clase: "vz", "aria-labelledby": "vzTitulo" },
         h("div", { clase: "vz-caja" },
           h("div", { clase: "vz-cab" },
             h("h2", { id: "vzTitulo", texto: "Identidad de voz Jarvis" }),
             h("button", { type: "button", clase: "vz-x", "aria-label": "Cerrar", texto: "✕", alClick: () => dlg.close() })),
           p.estado,
-          h("div", { clase: "vz-cols" },
-            h("div", { clase: "vz-col" }, h("h3", { texto: "Voces" }), p.lista),
-            h("div", { clase: "vz-col" },
-              h("h3", { texto: "Cómo suena" }), p.ajustes,
-              h("h3", { texto: "Interrupción" }),
-              h("label", { clase: "vz-fila" }, p.interrumpir, h("span", { texto: "Callar a Jarvis cuando le hable encima" })),
-              p.notaInterrumpir, p.calibrar,
-              p.demora,
-              h("div", { clase: "vz-pie" }, p.probar, p.guardar),
-              p.msg))));
+          h("div", { clase: "vz-pestanas", role: "tablist", "aria-label": "Secciones de la voz" }, p.pestanas),
+          p.paneles.voz, p.paneles.proveedores, p.paneles.consumo,
+          p.msg));
       dlg.addEventListener("close", () => { if (sonando) callar(); sonando = ""; });
       document.body.append(dlg);
     }
 
-    function tarjeta({ tipo, id, nombre, detalle, recomendada }) {
+    function tarjeta({ tipo, id, nombre, detalle, marca, apagada }) {
       const elegida = borrador.tipo === tipo && borrador.id === id;
       const clave = tipo + ":" + id;
-      return h("div", { clase: "vz-voz" + (elegida ? " vz-elegida" : "") },
-        h("button", { type: "button", clase: "vz-sel", role: "radio", "aria-checked": String(elegida), "data-voz": clave, alClick: () => elegir(tipo, id) },
+      return h("div", { clase: "vz-voz" + (elegida ? " vz-elegida" : "") + (apagada ? " vz-apagada" : "") },
+        h("button", { type: "button", clase: "vz-sel", role: "radio", "aria-checked": String(elegida), "data-voz": clave, disabled: Boolean(apagada), alClick: () => elegir(tipo, id) },
           h("span", { clase: "vz-marca", "aria-hidden": "true" }),
           h("span", { clase: "vz-quien" },
-            h("b", { texto: nombre }), recomendada ? h("em", { texto: "Recomendada" }) : null,
+            h("b", { texto: nombre }), marca ? h("em", { texto: marca }) : null,
             h("small", { texto: detalle }))),
         // Escuchar una voz también la deja elegida: lo que se guarda es la última que se oyó
-        h("button", { type: "button", clase: "vz-oir", "data-oir": clave, "aria-label": sonando === clave ? `Parar a ${nombre}` : `Escuchar a ${nombre}`, texto: sonando === clave ? "■ Parar" : "▶ Escuchar",
+        h("button", { type: "button", clase: "vz-oir", "data-oir": clave, disabled: Boolean(apagada), "aria-label": sonando === clave ? `Parar a ${nombre}` : `Escuchar a ${nombre}`, texto: sonando === clave ? "■ Parar" : "▶ Escuchar",
           alClick: () => { elegir(tipo, id); escuchar(clave); } }));
     }
+    const ficha = (grupo, valor, texto) => h("button", { type: "button", clase: "vz-ficha", "aria-pressed": String(filtro[grupo] === valor), "data-filtro": `${grupo}:${valor}`, texto,
+      alClick: () => { filtro[grupo] = valor; verTodas = false; pintar(); } });
 
     function pintar() {
       if (!dlg) return;
       const p = piezas, s = servidor;
+      for (const [i, [id]] of PESTANAS.entries()) {
+        p.pestanas[i].setAttribute("aria-selected", String(pestana === id));
+        p.paneles[id].hidden = pestana !== id;
+      }
       // Estado: qué hay conectado y qué falta
       const activos = (s?.servicios || []).filter((x) => x.activo);
       const errores = activos.filter((x) => x.error).map((x) => x.error);
+      const buenos = activos.filter((x) => !x.error).map((x) => x.nombre);
       p.estado.textContent = s?.activa
-        ? `Voz natural conectada con ${activos.filter((x) => !x.error).map((x) => x.nombre).join(" y ")}. La voz que guardes suena en todas las pantallas de Jarvis.${errores.length ? " " + errores.join(" ") : ""}${s.uso?.tope ? ` Hoy van ${s.uso.hoy.toLocaleString("es-CO")} de ${s.uso.tope.toLocaleString("es-CO")} caracteres.` : ""}`
+        ? `Voz natural conectada con ${buenos.join(buenos.length > 2 ? ", " : " y ")}. La voz que guardes suena en todas las pantallas de Jarvis.${errores.length ? " " + errores.join(" ") : ""}`
         : activos.length ? `La voz natural no está disponible ahora. ${errores.join(" ")} Mientras tanto Jarvis habla con la voz de este aparato.`
         : o.demo ? "En la demostración solo se oye la voz de este aparato."
-        : "La voz natural no está conectada todavía, así que Jarvis habla con la voz de este aparato, que es básica. Para conectarla hay que poner en el servidor la clave de un servicio de voz (Azure, Google o ElevenLabs).";
+        : "La voz natural no está conectada todavía, así que Jarvis habla con la voz de este aparato, que es básica. Para conectarla hay que poner en el servidor la clave de un servicio de voz (Azure, Google o ElevenLabs); en «Proveedores» se ve qué falta.";
+      if (pestana === "voz") pintarVoz();
+      else if (pestana === "proveedores") pintarProveedores();
+      else pintarConsumo();
+    }
 
-      // Voces: las naturales primero, en el orden que recomienda el servidor; después las del aparato
-      p.lista.replaceChildren();
+    function pintarVoz() {
+      const p = piezas, s = servidor;
+      // La biblioteca: todas las voces naturales, de todos los servicios, en el orden que recomienda el servidor
       const naturales = s?.activa ? s.voces : [];
+      const conVoces = (s?.servicios || []).map((x) => x.id).filter((id) => naturales.some((v) => v.servicio === id));
+      if (filtro.servicio && !conVoces.includes(filtro.servicio)) filtro.servicio = "";
+      p.filtros.replaceChildren();
       if (naturales.length) {
-        const visibles = verTodas ? naturales : naturales.filter((v, i) => i < 6 || (borrador.tipo === "natural" && v.id === borrador.id));
+        if (conVoces.length > 1) p.filtros.append(h("div", { clase: "vz-fichas", role: "group", "aria-label": "Proveedor" }, ficha("servicio", "", "Todos"), conVoces.map((id) => ficha("servicio", id, nombreDe(id)))));
+        if (naturales.some((v) => v.genero !== "masculina")) p.filtros.append(h("div", { clase: "vz-fichas", role: "group", "aria-label": "Tipo de voz" }, ficha("genero", "masculina", "Masculinas"), ficha("genero", "femenina", "Femeninas"), ficha("genero", "", "Todas")));
+      }
+      p.lista.replaceChildren();
+      if (naturales.length) {
+        const elegidaEs = (v) => borrador.tipo === "natural" && v.id === borrador.id;
+        const filtradas = naturales.filter((v) => elegidaEs(v) || ((!filtro.servicio || v.servicio === filtro.servicio) && (!filtro.genero || v.genero === filtro.genero)));
+        const visibles = verTodas ? filtradas : filtradas.filter((v, i) => i < 6 || elegidaEs(v));
+        const marcaDe = (v) => (v.id === s.recomendada ? "Recomendada" : v.id === s.colombiana ? "Colombiana" : !v.disponible ? "No disponible" : v.plan === "duda" ? "Plan por confirmar" : "");
         p.lista.append(h("div", { clase: "vz-grupo", role: "radiogroup", "aria-label": "Voces naturales" },
-          visibles.map((v) => tarjeta({ tipo: "natural", id: v.id, nombre: v.nombre, detalle: [dondeDe(v), v.etiqueta, SERVICIO[v.servicio] || v.servicio].join(" · "), recomendada: v.id === s.recomendada }))));
-        if (naturales.length > visibles.length) p.lista.append(h("button", { type: "button", clase: "vz-mas", id: "vzMas", texto: `Ver las ${naturales.length} voces`, alClick: () => { verTodas = true; pintar(); } }));
+          visibles.map((v) => tarjeta({ tipo: "natural", id: v.id, nombre: v.nombre, marca: marcaDe(v), apagada: !v.disponible,
+            detalle: [dondeDe(v), v.etiqueta, nombreDe(v.servicio)].join(" · ") + (v.disponible ? "" : `. ${v.nota}`) }))));
+        if (!filtradas.length) p.lista.append(h("p", { clase: "vz-nota", texto: "No hay voces con ese filtro." }));
+        if (filtradas.length > visibles.length) p.lista.append(h("button", { type: "button", clase: "vz-mas", id: "vzMas", texto: `Ver las ${filtradas.length} voces`, alClick: () => { verTodas = true; pintar(); } }));
       }
       const delAparato = enEspanol();
       const propias = [{ tipo: "aparato", id: "", nombre: "Voz de este aparato", detalle: (delAparato[0] ? `${paisDe(delAparato[0]) ? "Español de " + paisDe(delAparato[0]) : "Español"} · ` : "") + "Básica · La elige el aparato" },
@@ -500,7 +573,10 @@
       }
       if (controles.includes("estabilidad")) p.ajustes.append(deslizador("estabilidad", "Estabilidad (más parejo o más variado)", 0, 1, 0.05, a.estabilidad ?? 0.5, (n) => coma(n, 2)));
       if (controles.includes("expresividad")) p.ajustes.append(deslizador("expresividad", "Expresividad", 0, 1, 0.05, a.expresividad ?? 0, (n) => coma(n, 2)));
-      if (controles.length === 1) p.ajustes.append(h("p", { clase: "vz-nota", texto: "Esta voz solo permite ajustar la velocidad." }));
+      if (!controles.length) p.ajustes.append(h("p", { clase: "vz-nota", texto: "Esta voz no permite ajustar la velocidad ni el tono: suena como la hizo su servicio." }));
+      else if (controles.length === 1) p.ajustes.append(h("p", { clase: "vz-nota", texto: "Esta voz solo permite ajustar la velocidad." }));
+      // Cómo encaja la voz elegida en el plan contratado
+      p.notaVoz.textContent = v ? `${nombreDe(v.servicio)}: ${v.nota}` : "";
 
       // Interrupción
       const puede = !o.puedeEscuchar || o.puedeEscuchar();
@@ -513,10 +589,148 @@
           : "Desactivada: se le interrumpe tocando el botón. Al activarla, Jarvis se calla y te escucha cuando le hablas mientras responde.";
       }
 
-      // Cuánto tardó la última respuesta en empezar a sonar
+      // Qué pasó con la última respuesta: cuánto tardó en sonar y si hubo que cambiar de voz
       p.demora.textContent = fallo ? `La voz natural falló hace poco (${fallo.replace(/\.$/, "")}), así que por ahora suena la voz del aparato. Jarvis lo vuelve a intentar solo en unos minutos; si la escuchas aquí y suena, vuelve de inmediato.`
+        : aviso && Date.now() - aviso.cuando < 600_000 ? aviso.texto
         : ultima ? `La última respuesta empezó a sonar en ${coma(ultima.ms / 1000)} s con la voz ${ultima.motor === "natural" ? "natural" : "del aparato"}.` : "";
       p.probar.textContent = sonando === "prueba" ? "■ Parar" : "Escuchar la muestra";
+      p.restaurar.textContent = Date.now() < confirmar ? "Toca otra vez para restaurar" : "Restaurar la voz recomendada";
+    }
+
+    // ---------- proveedores: estado de conexión, prueba real y respaldo ----------
+    const ESTADO = { listo: "Conectado", error: "Con error", pausa: "En pausa", sin_configurar: "Sin conectar" };
+    function pintarProveedores() {
+      const p = piezas, s = servidor;
+      p.proveedores.replaceChildren();
+      if (!s) { p.proveedores.append(h("p", { clase: "vz-nota", texto: o.demo ? "En la demostración no hay servicios de voz." : "No se pudo consultar a Jarvis. Revisa la conexión." })); return; }
+      p.proveedores.append(h("p", { clase: "vz-nota", texto: "Cada servicio se conecta poniendo su clave en el servidor de Jarvis. Las claves no llegan a esta pantalla: aquí solo se ve si el servidor logró conectarse." }));
+      for (const x of s.servicios) {
+        const rol = x.id === s.principal ? "Principal" : x.id === s.respaldo?.servicio && s.respaldo.voz ? "Respaldo" : "";
+        const detalle = x.estado === "sin_configurar" ? `Falta poner en el servidor: ${x.faltan.join(" y ")}.`
+          : x.estado === "error" ? x.error
+          : x.estado === "pausa" ? `En pausa por un fallo reciente: ${x.pausa.mensaje} Se vuelve a intentar sola en ${Math.max(1, Math.ceil((x.pausa.hasta - Date.now()) / 1000))} s.`
+          : x.cuenta ? `Plan ${x.cuenta.plan}${x.cuenta.limite ? `: ${miles(x.cuenta.usados)} de ${miles(x.cuenta.limite)} créditos usados, según ${x.nombre}` : ""}.` : "";
+        const r = pruebas[x.id];
+        p.proveedores.append(h("section", { clase: "vz-prov", "data-servicio": x.id, "data-estado": x.estado },
+          h("div", { clase: "vz-prov-cab" },
+            h("b", { texto: x.nombre }),
+            h("span", { clase: "vz-estado vz-" + x.estado, texto: ESTADO[x.estado] + (x.estado === "listo" || x.estado === "pausa" ? ` · ${x.voces} voces` : "") }),
+            rol ? h("em", { texto: rol }) : null),
+          detalle ? h("p", { clase: "vz-nota", texto: detalle }) : null,
+          h("details", { clase: "vz-oficial" },
+            h("summary", { texto: "Costos y cuotas de este servicio" }),
+            h("p", { texto: `Gratis: ${x.oficial.gratis}` }),
+            h("p", { texto: `Cargos: ${x.oficial.cargos}` }),
+            h("p", { texto: `Condiciones: ${x.oficial.restricciones}` }),
+            h("p", { clase: "vz-nota", texto: `Datos de la página del servicio, revisados el ${fecha(x.oficial.verificado)}. Jarvis no ve tu factura: lo que cobre el servicio se consulta en su propia página.` })),
+          x.activo ? h("button", { type: "button", clase: "vz-b vz-chico", "data-probar": x.id, disabled: Boolean(r?.corriendo), texto: r?.corriendo ? "Probando…" : "Probar conexión", alClick: () => probar(x.id) }) : null,
+          r?.pasos ? h("ul", { clase: "vz-pasos", "data-pasos": x.id }, r.pasos.map((q) => h("li", { clase: q.ok === false ? "vz-mal" : q.ok ? "vz-bien" : "", texto: `${q.ok === false ? "✗" : q.ok ? "✓" : "·"} ${PASOS[q.id] || q.id}: ${q.detalle}${q.ms != null ? ` (${coma(q.ms / 1000, 2)} s)` : ""}` }))) : null));
+      }
+      // Respaldo automático
+      const conectados = s.servicios.filter((x) => x.activo);
+      const elegido = s.respaldo?.servicio || "";
+      p.proveedores.append(h("section", { clase: "vz-prov" },
+        h("h3", { texto: "Respaldo automático" }),
+        h("label", { clase: "vz-control" }, h("span", { texto: "Si el servicio principal falla, que hable" }),
+          h("select", { id: "vzRespaldo", disabled: !s.administra || conectados.length < 2, alChange: (e) => guardarRespaldo(e.target.value) },
+            h("option", { value: "", selected: !elegido, texto: "Solo la voz de este aparato" }),
+            conectados.map((x) => h("option", { value: x.id, selected: elegido === x.id, texto: x.nombre })))),
+        h("p", { clase: "vz-nota", texto: conectados.length < 2 ? "Para tener respaldo entre servicios hacen falta dos conectados. Mientras tanto, si la voz natural falla, habla la voz de este aparato."
+          : !s.administra ? "El respaldo se autoriza entrando con la clave principal, porque puede generar consumo en otro servicio."
+          : elegido && elegido === s.principal ? `${nombreDe(elegido)} ya es el servicio principal, así que por ahora no hay otro servicio de respaldo.`
+          : elegido ? `Orden: la voz principal, después ${nombreDe(elegido)}${s.respaldo.voz ? ` (${vozNatural(s.respaldo.voz)?.nombre || "su mejor voz"})` : ""} y, si tampoco responde, la voz de este aparato. Jarvis nunca reproduce dos audios de la misma frase.`
+          : "Ningún otro servicio está autorizado: si el principal falla, habla la voz de este aparato." })));
+    }
+    const fecha = (iso) => { try { return new Date(iso + "T12:00:00").toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" }); } catch { return iso; } };
+
+    async function probar(id) {
+      pruebas[id] = { corriendo: true };
+      pintar();
+      let r;
+      try { r = await enviar("/api/voz/probar", { servicio: id }); }
+      catch (err) { r = { ok: false, pasos: [{ id: "conexion", ok: false, detalle: "No se pudo pedir la prueba: " + porQue(err) }] }; }
+      pruebas[id] = r;
+      if (dlg.open) pintar();
+      // Último paso, el único que el servidor no puede hacer: que el audio suene de verdad en este aparato
+      if (r.ok && r.voz) {
+        let sono = null, error = "";
+        const cortada = await new Promise((ok) => hablar(r.frase, ok, { motor: "natural", voz: r.voz, ajustes: { ...AJUSTES }, sinVigia: true, alSonar: (ms) => { sono = ms; }, alFallar: (m) => { error = m; } }));
+        r.pasos.push(error || sono == null ? { id: "sonido", ok: false, detalle: error || "No alcanzó a sonar." }
+          : { id: "sonido", ok: cortada ? null : true, detalle: cortada ? "Empezó a sonar y se interrumpió." : "Sonó completo con la voz natural.", ms: sono });
+      }
+      await cargar();
+      if (dlg.open) pintar();
+    }
+    async function guardarRespaldo(id) {
+      const p = piezas;
+      try {
+        servidor = await enviar("/api/voz/ajustes", { respaldo: id });
+        p.msg.textContent = id ? `Guardado. Si el servicio principal falla, habla ${nombreDe(id)}.` : "Guardado. Sin respaldo entre servicios: si el principal falla, habla la voz de este aparato.";
+      } catch (err) { p.msg.textContent = "No se pudo guardar: " + porQue(err); }
+      pintarResumen(); pintar();
+    }
+
+    // ---------- consumo y límites internos ----------
+    const EVENTO = { error: "Fallo", respaldo: "Cambio de proveedor", prueba: "Prueba de conexión", ajustes: "Preferencias" };
+    function pintarConsumo() {
+      const p = piezas, s = servidor;
+      p.consumo.replaceChildren();
+      if (!s) { p.consumo.append(h("p", { clase: "vz-nota", texto: o.demo ? "En la demostración no hay consumo." : "No se pudo consultar a Jarvis. Revisa la conexión." })); return; }
+      p.consumo.append(h("p", { clase: "vz-nota", texto: "Esta es la cuenta interna de Jarvis: lo que este servidor le ha pedido a cada servicio. No es la factura ni el contador del proveedor, y sus límites son propios de Jarvis, para cortar a tiempo." }));
+      const visibles = s.servicios.filter((x) => x.activo || x.consumo.mes.solicitudes || x.consumo.mes.errores);
+      if (!visibles.length) p.consumo.append(h("p", { clase: "vz-nota", texto: "Todavía no hay ningún servicio de voz conectado, así que no hay consumo." }));
+      const dato = (nombre, valor) => [h("dt", { texto: nombre }), h("dd", {}, valor)];
+      const campo = (x, cual) => (s.administra
+        ? h("span", { clase: "vz-limite" }, h("input", { type: "number", inputmode: "numeric", min: 0, step: 1000, id: `vz-lim-${x.id}-${cual}`, value: x.limites[cual], "aria-label": `Límite ${cual === "dia" ? "diario" : "mensual"} de ${x.nombre}, en caracteres` }), " caracteres")
+        : x.limites[cual] ? `${miles(x.limites[cual])} caracteres` : "Sin límite");
+      for (const x of visibles) {
+        const c = x.consumo;
+        const rol = x.id === s.principal ? "Principal" : x.id === s.respaldo?.servicio && s.respaldo.voz ? "Respaldo" : "";
+        p.consumo.append(h("section", { clase: "vz-uso", "data-uso": x.id },
+          h("div", { clase: "vz-prov-cab" }, h("b", { texto: x.nombre }), rol ? h("em", { texto: rol }) : null),
+          h("dl", {},
+            dato("Hoy", `${miles(c.hoy.caracteres)} caracteres en ${miles(c.hoy.solicitudes)} solicitudes`),
+            dato("Este mes", `${miles(c.mes.caracteres)} caracteres en ${miles(c.mes.solicitudes)} solicitudes`),
+            dato("Mes estimado", `Unos ${miles(c.estimadoMes)} caracteres si el ritmo sigue igual`),
+            dato("Errores este mes", miles(c.mes.errores)),
+            dato("Cambios de proveedor", c.mes.respaldos ? `Entró ${miles(c.mes.respaldos)} ${c.mes.respaldos === 1 ? "vez" : "veces"} como respaldo este mes` : "Ninguno este mes"),
+            dato("Frases sin costo", `${miles(c.mes.memoria)} ${c.mes.memoria === 1 ? "servida" : "servidas"} de memoria este mes`),
+            dato("Límite interno diario", campo(x, "dia")),
+            dato("Límite interno mensual", campo(x, "mes")),
+            x.cuenta?.limite ? dato(`Según ${x.nombre}`, `${miles(x.cuenta.usados)} de ${miles(x.cuenta.limite)} créditos del plan ${x.cuenta.plan}`) : [],
+            dato("Cuota del proveedor", `${x.oficial.gratis} (referencia, revisada el ${fecha(x.oficial.verificado)})`))));
+      }
+      if (visibles.length) {
+        p.consumo.append(s.administra
+          ? h("div", { clase: "vz-pie" },
+            h("button", { type: "button", clase: "vz-b", id: "vzLimitesFabrica", texto: "Límites de fábrica", alClick: () => guardarLimites(true) }),
+            h("button", { type: "button", clase: "vz-b vz-si", id: "vzLimitesGuardar", texto: "Guardar límites", alClick: () => guardarLimites(false) }))
+          : h("p", { clase: "vz-nota", texto: "Los límites se cambian entrando con la clave principal. Cero significa sin límite." }));
+        if (s.administra) p.consumo.append(h("p", { clase: "vz-nota", texto: "Cero significa sin límite. Al llegar a un límite, ese servicio deja de usarse hasta el día o el mes siguiente y habla el respaldo o la voz de este aparato." }));
+      }
+      p.consumo.append(h("h3", { texto: "Últimos fallos y cambios" }));
+      const eventos = (s.eventos || []).filter((e) => e.tipo !== "ajustes");
+      p.consumo.append(eventos.length
+        ? h("ul", { clase: "vz-eventos", id: "vzEventos" }, eventos.map((e) => h("li", { clase: e.resultado === "error" ? "vz-mal" : "" },
+          h("small", { texto: new Date(e.cuando).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) }),
+          ` ${EVENTO[e.tipo] || e.tipo}${e.servicio ? " · " + nombreDe(e.servicio) : ""}${e.mensaje ? ": " + e.mensaje : ""}`)))
+        : h("p", { clase: "vz-nota", texto: "Sin fallos ni cambios de proveedor registrados." }));
+    }
+    async function guardarLimites(fabrica) {
+      const p = piezas;
+      try {
+        if (fabrica) servidor = await enviar("/api/voz/ajustes", { restaurar: "limites" });
+        else {
+          const limites = {};
+          for (const x of servidor.servicios) {
+            const dia = document.getElementById(`vz-lim-${x.id}-dia`), mes = document.getElementById(`vz-lim-${x.id}-mes`);
+            if (dia && mes) limites[x.id] = { dia: Math.max(0, Math.round(Number(dia.value) || 0)), mes: Math.max(0, Math.round(Number(mes.value) || 0)) };
+          }
+          servidor = await enviar("/api/voz/ajustes", { limites });
+        }
+        p.msg.textContent = fabrica ? "Listo. Volvieron los límites de fábrica y quedó sin respaldo entre servicios." : "Límites guardados.";
+      } catch (err) { p.msg.textContent = "No se pudo guardar: " + porQue(err); }
+      pintarResumen(); pintar();
     }
 
     function elegir(tipo, id) {
@@ -541,10 +755,8 @@
       p.guardar.disabled = true;
       try {
         if (borrador.tipo === "natural") {
-          const res = await fetch("/api/voz/ajustes", { method: "POST", headers: cabeceras(), body: JSON.stringify({ voz: borrador.id, ajustes: borrador.ajustes }) });
-          const j = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(j.error || `El servidor respondió ${res.status}.`);
-          servidor = j; local.motor = "natural"; enfriar = 0; fallo = "";
+          servidor = await enviar("/api/voz/ajustes", { voz: borrador.id, ajustes: borrador.ajustes });
+          local.motor = "natural"; enfriar = 0; fallo = ""; aviso = null;
           p.msg.textContent = `Guardado. Jarvis habla con la voz de ${vozNatural(borrador.id)?.nombre || "esa voz"}.`;
         } else {
           local.voz = borrador.id; local.velocidad = borrador.ajustes.velocidad; local.tono = borrador.ajustes.tono;
@@ -552,8 +764,22 @@
           p.msg.textContent = "Guardado. Este aparato habla con su propia voz.";
         }
       } catch (err) {
-        p.msg.textContent = "No se pudo guardar: " + (err instanceof TypeError ? "sin conexión con Jarvis." : err.message);
+        p.msg.textContent = "No se pudo guardar: " + porQue(err);
       } finally { p.guardar.disabled = false; pintarResumen(); pintar(); }
+    }
+    // Vuelve a la voz recomendada con sus ajustes normales. Pide un segundo toque, para que no pase por descuido.
+    async function restaurar() {
+      const p = piezas;
+      if (Date.now() > confirmar) { confirmar = Date.now() + 4000; pintar(); setTimeout(() => dlg?.open && pintar(), 4100); return; }
+      confirmar = 0;
+      try {
+        if (servidor?.activa) servidor = await enviar("/api/voz/ajustes", { restaurar: "voz" });
+        local.voz = ""; local.velocidad = 1; local.tono = 0; local.motor = "natural"; enfriar = 0; fallo = ""; aviso = null;
+        borrador = borradorInicial(); tocado = false; filtro = { servicio: "", genero: "masculina" }; verTodas = false;
+        const v = servidor?.activa ? enUso() : null;
+        p.msg.textContent = v ? `Listo. Jarvis volvió a la voz recomendada, ${v.nombre}, con velocidad y tono normales.` : "Listo. Este aparato volvió a su voz y velocidad normales.";
+      } catch (err) { p.msg.textContent = "No se pudo restaurar: " + porQue(err); }
+      pintarResumen(); pintar();
     }
     async function alCambiarInterrumpir() {
       const p = piezas;
@@ -578,6 +804,7 @@
     function abrir() {
       if (!dlg) construir();
       borrador = borradorInicial(); verTodas = false; verAparato = false; sonando = ""; tocado = false;
+      pestana = "voz"; filtro = { servicio: "", genero: "masculina" }; pruebas = {}; confirmar = 0;
       piezas.msg.textContent = ""; delete piezas.notaInterrumpir.dataset.fija;
       pintar();
       dlg.showModal();
@@ -602,6 +829,8 @@
       },
       get ultima() { return ultima; },
       get fallo() { return fallo; },
+      /** El último aviso de que habló la voz de respaldo: { de, voz, texto, cuando } */
+      get aviso() { return aviso; },
       get estado() { return servidor; },
     };
   }

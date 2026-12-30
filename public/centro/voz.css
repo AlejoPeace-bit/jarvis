@@ -54,21 +54,62 @@ dialog.vz { width: min(940px, 94vw); max-height: 92dvh; padding: 0; overflow: hi
 /* Los ajustes */
 .vz-ajustes { display: grid; gap: 14px; }
 .vz-control { display: grid; gap: 6px; font-size: 15px; color: var(--vz-tenue); }
-.vz-control input[type=range] { width: 100%; height: 32px; accent-color: var(--vz-acento); }
+.vz-control input[type=range] { width: 100%; margin: 0; height: 32px; accent-color: var(--vz-acento); }
 .vz-control select { min-height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--vz-linea); background: #0b0d10; color: var(--vz-texto); font: inherit; }
 .vz-fila { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; color: var(--vz-texto); }
 .vz-fila input { width: 22px; height: 22px; accent-color: var(--vz-acento); flex: none; }
 .vz-pie { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
 .vz-pie .vz-b { flex: 1; }
 
+/* Pestañas: la voz, los proveedores y el consumo */
+.vz-pestanas { display: flex; gap: 6px; padding: 4px; border-radius: 16px; background: var(--vz-vidrio); box-shadow: inset 0 0 0 1px var(--vz-linea); }
+.vz-pestana { flex: 1; min-width: 0; min-height: 44px; padding: 0 8px; display: flex; align-items: center; justify-content: center; text-align: center; border: 0; border-radius: 12px; background: transparent; color: var(--vz-tenue); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.vz-pestana[aria-selected="true"] { background: var(--vz-fuerte); color: #fff; }
+.vz-pestana:focus-visible, .vz-ficha:focus-visible, .vz-limite input:focus-visible, .vz-oficial summary:focus-visible { outline: 2px solid var(--vz-acento); outline-offset: 2px; }
+.vz-panel { display: grid; gap: 12px; align-content: start; min-width: 0; }
+
+/* Filtros de la biblioteca de voces */
+.vz-filtros { display: grid; gap: 8px; }
+.vz-filtros:empty { display: none; }
+.vz-fichas { display: flex; flex-wrap: wrap; gap: 6px; }
+.vz-ficha { min-height: 40px; padding: 0 14px; border: 0; border-radius: 20px; background: transparent; box-shadow: inset 0 0 0 1px var(--vz-linea); color: var(--vz-tenue); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.vz-ficha[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--vz-acento); color: var(--vz-texto); background: rgba(79, 227, 255, .08); }
+.vz-voz.vz-apagada { opacity: .55; }
+.vz-voz.vz-apagada .vz-sel, .vz-voz.vz-apagada .vz-oir { cursor: default; }
+
+/* Proveedores y consumo */
+.vz-provs, .vz-usos { display: grid; gap: 12px; }
+.vz-prov, .vz-uso { display: grid; gap: 8px; padding: 14px 16px; border-radius: 16px; background: var(--vz-vidrio); box-shadow: inset 0 0 0 1px var(--vz-linea); }
+.vz-prov-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.vz-prov-cab b { font-size: 17px; font-weight: 600; }
+.vz-prov-cab em { font-style: normal; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--vz-acento); }
+.vz-estado { font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--vz-linea); color: var(--vz-tenue); }
+.vz-estado.vz-listo { color: var(--bien, #5fe3a1); box-shadow: inset 0 0 0 1px currentColor; }
+.vz-estado.vz-error, .vz-estado.vz-pausa { color: var(--vz-mal); box-shadow: inset 0 0 0 1px currentColor; }
+.vz-oficial { font-size: 14px; color: var(--vz-tenue); }
+.vz-oficial summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; color: var(--vz-acento); font-weight: 600; }
+.vz-oficial p { margin: 0 0 6px; line-height: 1.45; color: var(--vz-texto); }
+.vz-oficial p.vz-nota { color: var(--vz-tenue); }
+.vz-pasos, .vz-eventos { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; line-height: 1.45; color: var(--vz-texto); }
+.vz-pasos li.vz-bien { color: var(--bien, #5fe3a1); }
+.vz-pasos li.vz-mal, .vz-eventos li.vz-mal { color: var(--vz-mal); }
+.vz-eventos small { color: var(--vz-tenue); }
+.vz-uso dl { margin: 0; display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 6px 16px; align-items: baseline; font-size: 14px; line-height: 1.45; }
+.vz-uso dt { color: var(--vz-tenue); }
+.vz-uso dd { margin: 0; color: var(--vz-texto); overflow-wrap: anywhere; }
+.vz-limite { display: inline-flex; align-items: center; gap: 8px; color: var(--vz-tenue); }
+.vz-limite input { width: calc(9ch + 24px); min-height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--vz-linea); background: #0b0d10; color: var(--vz-texto); font: inherit; }
+
 /* Tablet en horizontal y escritorio: las voces a un lado y los ajustes al otro, sin tener que bajar */
 @media (min-width: 900px) {
   .vz-caja { overflow: hidden; }
   .vz-cols { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 26px; min-height: 0; }
-  .vz-col { max-height: calc(92dvh - 170px); overflow-y: auto; padding-right: 4px; }
+  .vz-col, .vz-panel { max-height: calc(92dvh - 250px); overflow-y: auto; padding-right: 4px; }
 }
 @media (max-width: 480px) {
   .vz-caja { padding: 18px 16px 20px; }
   .vz-oir { min-width: 0; }
   .vz-cab h2 { font-size: 18px; }
+  .vz-uso dl { grid-template-columns: 1fr; gap: 2px; }
+  .vz-uso dd { margin-bottom: 6px; }
 }

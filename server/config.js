@@ -45,9 +45,9 @@ export const config = {
     googleKey: env.GOOGLE_TTS_KEY || "",
     elevenKey: env.ELEVENLABS_API_KEY || "",
     elevenModelo: env.ELEVENLABS_MODEL || "eleven_v4_turbo",
-    // Tope de caracteres generados por día (0 = sin tope). 15.000 al día no pasan de la capa gratuita de Azure.
-    // Vacío o mal escrito cuenta como el valor por defecto, no como «sin tope».
-    limiteDiario: (() => { const n = Number((env.VOZ_LIMITE_DIARIO || "").trim() || 15000); return Number.isFinite(n) && n >= 0 ? n : 15000; })(),
+    // Límite interno de caracteres por día para cada servicio (0 = sin límite). Vacío: el de fábrica de cada uno
+    // (Azure 15.000, Google 30.000, ElevenLabs 2.000). Lo que se guarde en Ajustes con la clave principal manda sobre esto.
+    limiteDiario: (() => { const t = (env.VOZ_LIMITE_DIARIO || "").trim(); const n = Number(t); return t && Number.isFinite(n) && n >= 0 ? Math.round(n) : null; })(),
     // Solo para pruebas: otra dirección para cada servicio
     azureUrl: env.AZURE_SPEECH_URL || "", googleUrl: env.GOOGLE_TTS_URL || "", elevenUrl: env.ELEVENLABS_URL || "",
   },

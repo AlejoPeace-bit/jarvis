@@ -9,7 +9,7 @@ import { buildToolset } from "./tools/index.js";
 import * as googleAuth from "./google.js";
 import { crearFreno } from "./intentos.js";
 import { sttAvailable, transcribe } from "./stt.js";
-import { voz } from "./voz.js";
+import { voz } from "./voz/index.js";
 import { getWeather } from "./tools/clima.js";
 import { readLista, applyLista } from "./tools/lista.js";
 import { readTimers, removeTimer } from "./tools/temporizador.js";
@@ -164,10 +164,18 @@ const responderVoz = (res, err) => {
   res.status(err.estado || 500).json({ error: err.motivo ? err.message : "No se pudo generar la voz.", motivo: err.motivo || "servicio" });
 };
 app.get("/api/voz", requireAuth, async (req, res) => {
-  try { res.json(await voz.estado()); } catch (err) { responderVoz(res, err); }
+  try { res.json(await voz.estado({ rol: req.role })); } catch (err) { responderVoz(res, err); }
 });
+// Guardar la voz lo puede hacer cualquier pantalla; el respaldo y los límites, solo la clave principal (lo revisa la capa de voz)
 app.post("/api/voz/ajustes", requireAuth, rateLimit, async (req, res) => {
-  try { res.json(await voz.guardar(req.body || {})); } catch (err) { responderVoz(res, err); }
+  try { res.json(await voz.guardar(req.body && typeof req.body === "object" ? req.body : {}, { rol: req.role })); } catch (err) { responderVoz(res, err); }
+});
+// Prueba real de un servicio: conexión, clave, voces y un audio corto. Gasta unos 40 caracteres.
+app.post("/api/voz/probar", requireAuth, rateLimit, async (req, res) => {
+  try {
+    const { servicio, voz: id } = req.body || {};
+    res.json(await voz.probar(typeof servicio === "string" ? servicio : "", { voz: typeof id === "string" ? id : "" }));
+  } catch (err) { responderVoz(res, err); }
 });
 // Una respuesta se pide por frases, así que este camino tiene su propio límite: 120 peticiones por minuto por equipo
 const pedidosDeVoz = new Map();
@@ -179,8 +187,11 @@ app.post("/api/voz/hablar", requireAuth, async (req, res) => {
   if (pedidosDeVoz.size > 500) for (const [ip, ts] of pedidosDeVoz) if (ahora - ts.at(-1) > 60_000) pedidosDeVoz.delete(ip);
   try {
     const { texto, voz: id, ajustes } = req.body || {};
-    const { audio, voz: usada } = await voz.sintetizar(texto, { voz: typeof id === "string" ? id : "", ajustes: ajustes && typeof ajustes === "object" ? ajustes : undefined });
-    res.set({ "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-Voz": usada }).send(audio);
+    const { audio, voz: usada, respaldo } = await voz.sintetizar(texto, { voz: typeof id === "string" ? id : "", ajustes: ajustes && typeof ajustes === "object" ? ajustes : undefined });
+    res.set({ "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-Voz": usada });
+    // Si habló el servicio de respaldo, la pantalla lo sabe para avisar; el audio es uno solo
+    if (respaldo) res.set({ "X-Voz-Respaldo": respaldo.de, "X-Voz-Aviso": encodeURIComponent(respaldo.mensaje) });
+    res.send(audio);
   } catch (err) { responderVoz(res, err); }
 });
 
@@ -368,8 +379,8 @@ app.use(
 function iniciarSegundoPlano() {
   // La casa en vivo: una conexión permanente con Home Assistant; si se cae, se sigue por consulta directa
   if (haConfigured()) console.log(`Casa: ${iniciarEnVivo() ? "conectando en vivo con Home Assistant" : "por consulta directa (este Node no trae WebSocket)"}`);
-  purgar();
-  setInterval(() => purgar(), 24 * 3600_000).unref();
+  purgar(); voz.mantenimiento();
+  setInterval(() => { purgar(); voz.mantenimiento(); }, 24 * 3600_000).unref();
   const notificar = (texto) => (telegramListo() ? enviarTelegram(texto) : Promise.resolve());
   const resumir = async () => {
     sessionStore.reset("resumen");
