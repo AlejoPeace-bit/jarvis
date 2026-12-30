@@ -2,6 +2,32 @@
 
 Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, cómo se probó y qué queda pendiente.
 
+## Voz y conversación de la tablet (diciembre de 2026)
+
+Tras probar la pantalla nueva en la tablet se reportaron dos cosas: Jarvis empezaba cada respuesta corrigiendo un dato anterior «sin verificar», y la voz no sonaba latina.
+
+### Qué cambia
+
+- **Jarvis deja de corregirse sin motivo.** Del historial se quitan los resultados de las búsquedas en internet (pesan mucho), así que el modelo veía sus respuestas anteriores sin la búsqueda que las respaldó y las tomaba por datos sin comprobar. Las instrucciones ahora le explican que eso no se guarda y le piden no abrir una respuesta corrigiendo lo anterior, salvo que se lo pidan o tenga un dato comprobado que lo contradiga.
+- **La conversación de la tablet se olvida tras 30 minutos sin hablarle** (`PANEL_CONVERSACION_MIN`, 0 para nunca). La tablet es de toda la casa y antes arrastraba la misma conversación por días. El celular y Telegram conservan la suya. Una conversación de la tablet guardada por una versión anterior, sin fecha, empieza limpia.
+- **La tablet elige una voz latina.** Android entrega el idioma de cada voz como `es_US` y el código comparaba con `es-US`: no coincidía ninguna y quedaba la primera voz en español de la lista, que suele ser la de España. Ahora se comparan bien y el orden es Colombia, México, Estados Unidos, resto de Latinoamérica y, solo si no hay otra, España. Sin lista de voces se pide `es-US` en vez de `es-CO`.
+- **Ajustes permite escoger y probar la voz** entre las que el aparato tiene en español, en las dos pantallas. Si el aparato solo tiene la de España, Ajustes dice cómo instalar una latina.
+
+### Archivos
+
+`server/prompt.js`, `server/memory.js`, `server/agent.js`, `server/config.js`, `public/panel.js`, `public/app.js`, `public/panel.html`, `public/panel.css`, `public/centro/index.html`, `public/centro/centro.css`, `.env.example`, `test/conversacion.test.js`.
+
+### Pruebas
+
+- Pruebas automáticas: las anteriores más cinco nuevas (instrucciones, olvido a la media hora y no antes, el celular conserva su conversación, conversaciones guardadas sin fecha, formato del archivo).
+- En navegador, con voces simuladas, en `/centro/` y `/panel.html`: tablet Android con voz de España y de Estados Unidos, aparato solo con voz de España, navegador sin lista de voces, y iPhone con voces de Colombia, México y España. 33 comprobaciones.
+
+### Pendiente
+
+- **No se pudo reproducir la corrección con el modelo real** (aquí no hay clave del servicio): la causa se dedujo del código. Se confirma en la tablet.
+- No se sabe qué voces tiene instaladas la tablet; se ve al abrir Ajustes.
+- La voz sigue siendo la del aparato. Una voz natural generada en el servidor (fase 5) necesita una clave de un servicio de voz.
+
 ## Fase 2. Identidad visual (diciembre de 2026)
 
 ### Qué entrega

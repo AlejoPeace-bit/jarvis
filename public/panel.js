@@ -22,6 +22,8 @@
     set convOn(v) { localStorage.setItem("panel_conv", v ? "1" : "0"); },
     get rate() { return Number(localStorage.getItem("panel_rate") || 1); },
     set rate(v) { localStorage.setItem("panel_rate", String(v)); },
+    get voz() { return localStorage.getItem("panel_voz") || ""; },
+    set voz(v) { if (v) localStorage.setItem("panel_voz", v); else localStorage.removeItem("panel_voz"); },
   };
 
   const BOTON = document.body.dataset.boton || "el orbe"; // cómo llama cada pantalla al botón para hablarle
@@ -761,31 +763,67 @@
   // ---------- Voz de respuesta ----------
   const synth = window.speechSynthesis;
   let voices = [];
-  const loadVoices = () => { voices = synth ? synth.getVoices() : []; };
-  if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
-  function pickVoice() {
-    if (!voices.length) loadVoices();
-    const prefs = [/es-US/i, /es-MX/i, /es-CO/i, /es-419/i, /es-ES/i, /^es/i];
-    for (const p of prefs) {
-      const v = voices.find((x) => p.test(x.lang) && /google|natural|neural|premium|enhanced/i.test(x.name)) || voices.find((x) => p.test(x.lang));
+  // Android entrega el idioma de cada voz como «es_US»; el resto de navegadores, «es-US»
+  const idiomaDe = (v) => String(v?.lang || "").replace(/_/g, "-");
+  const vozId = (v) => v.voiceURI || v.name;
+  const enEspanol = () => voices.filter((v) => /^es(-|$)/i.test(idiomaDe(v)));
+  const esLatina = (v) => !/^es(-ES)?$/i.test(idiomaDe(v));
+  const loadVoices = () => { voices = synth ? synth.getVoices() : []; pintarVoces(); };
+  // Primero la de Colombia y las demás de Latinoamérica; la de España solo si el aparato no tiene otra
+  const ORDEN_VOZ = [/^es-CO/i, /^es-MX/i, /^es-US/i, /^es-419/i, /^es-(?!ES)/i, /^es/i];
+  function pickVoice(elegida = store.voz) {
+    if (!voices.length) voices = synth ? synth.getVoices() : [];
+    const es = enEspanol();
+    const fija = elegida && es.find((v) => vozId(v) === elegida);
+    if (fija) return fija;
+    for (const p of ORDEN_VOZ) {
+      const deEsa = es.filter((v) => p.test(idiomaDe(v)));
+      const v = deEsa.find((x) => /google|natural|neural|premium|enhanced|mejorad/i.test(x.name)) || deEsa[0];
       if (v) return v;
     }
     return null;
   }
+  const regiones = (() => { try { return new Intl.DisplayNames(["es"], { type: "region" }); } catch { return null; } })();
+  function nombreDeVoz(v) {
+    const zona = idiomaDe(v).split("-")[1] || "";
+    let region = "";
+    try { region = zona ? regiones?.of(zona.toUpperCase()) || zona : ""; } catch { region = zona; }
+    return (region ? `Español de ${region}` : "Español") + (v.name && !/^(es|spanish|español)\b/i.test(v.name) ? ` · ${v.name}` : "");
+  }
+  // La lista de voces de Ajustes: las que este aparato tiene en español, las latinas primero
+  function pintarVoces() {
+    const sel = $("setVoz");
+    if (!sel) return;
+    const es = enEspanol().sort((a, b) => esLatina(b) - esLatina(a));
+    sel.innerHTML = "";
+    const auto = document.createElement("option");
+    auto.value = ""; auto.textContent = "Automática (latina si este aparato la tiene)";
+    sel.appendChild(auto);
+    for (const v of es) { const o = document.createElement("option"); o.value = vozId(v); o.textContent = nombreDeVoz(v); sel.appendChild(o); }
+    sel.value = es.some((v) => vozId(v) === store.voz) ? store.voz : "";
+    const aviso = !synth ? "Este navegador no puede hablar."
+      : !es.length ? "Este aparato no deja escoger la voz desde aquí. Jarvis le pide la voz latina; si suena de España, instala «Español (Estados Unidos)» en los ajustes del aparato (en Android, en Salida de texto a voz)."
+      : !es.some(esLatina) ? "Este aparato solo tiene voz en español de España. Para una latina, instala «Español (Estados Unidos)» en los ajustes del aparato (en Android, en Salida de texto a voz)."
+      : "";
+    if ($("vozMsg")) $("vozMsg").textContent = aviso;
+  }
+  if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
   const cleanForSpeech = (t) => t.replace(/https?:\/\/\S+/g, "un enlace").replace(/[*_#`>~]/g, "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").replace(/\s+/g, " ").trim();
+  let vozDePrueba = null, velocidadDePrueba = null; // lo elegido en Ajustes mientras se prueba, antes de guardar
   function speak(text, after) {
     const done = () => { reposo(); if (after) after(); };
     if (!synth || !text) { done(); return; }
     synth.cancel();
     const parts = cleanForSpeech(text).match(/[^.!?…]+[.!?…]*/g) || [text];
-    const voice = pickVoice();
+    const voice = pickVoice(vozDePrueba ?? store.voz);
     let idx = 0;
     setState("speaking", "Hablando…");
     const next = () => {
       if (idx >= parts.length) { done(); return; }
       const u = new SpeechSynthesisUtterance(parts[idx++].trim());
       if (voice) u.voice = voice;
-      u.lang = voice?.lang || "es-CO"; u.rate = store.rate; u.pitch = 0.95;
+      // Sin lista de voces se pide español latino: con «es-CO», que casi ningún aparato trae, suele salir el de España
+      u.lang = (voice && idiomaDe(voice)) || "es-US"; u.rate = velocidadDePrueba ?? store.rate; u.pitch = 0.95;
       u.onend = next; u.onerror = next;
       synth.speak(u);
     };
@@ -1005,6 +1043,7 @@
   $("btnSettings").addEventListener("click", () => {
     $("setKey").value = store.key; $("setWake").checked = store.wakeOn; $("setConv").checked = store.convOn; $("setVoice").checked = store.voiceOn;
     $("setRate").value = store.rate; $("rateLabel").textContent = store.rate.toFixed(2);
+    pintarVoces();
     api("/api/health").then((h) => {
       $("photoRow").hidden = h.rol !== "admin" || !espacios.length;
       $("photoRoom").innerHTML = "";
@@ -1014,8 +1053,16 @@
     dlg.showModal();
   });
   $("setRate").addEventListener("input", (e) => ($("rateLabel").textContent = Number(e.target.value).toFixed(2)));
+  // Probar la voz elegida sin guardarla todavía
+  $("btnProbarVoz")?.addEventListener("click", () => {
+    if (busy || !synth) return;
+    vozDePrueba = $("setVoz")?.value || ""; velocidadDePrueba = Number($("setRate").value) || 1;
+    // La frase no lleva el nombre del asistente para que no se despierte a sí mismo
+    speak("Hola. Así sueno con esta voz. Dime si te gusta o prueba con otra.", () => { vozDePrueba = null; velocidadDePrueba = null; });
+  });
   $("btnSaveSettings").addEventListener("click", () => {
     store.key = $("setKey").value.trim(); store.wakeOn = $("setWake").checked; store.convOn = $("setConv").checked; store.voiceOn = $("setVoice").checked; store.rate = Number($("setRate").value);
+    if ($("setVoz")) store.voz = $("setVoz").value;
     if (!store.wakeOn && wakeActive) location.reload();
     refresh();
   });

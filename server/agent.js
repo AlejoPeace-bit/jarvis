@@ -163,7 +163,9 @@ export async function runAgent({ sessionId, message, role = "admin", canal = "",
   const toolset = deps.toolset || buildToolset(role, { canal, images: fotos, sesion: sessionId });
   const system = deps.system || buildSystemPrompt(toolset);
 
-  const history = sinPensamiento(sessionStore.get(sessionId));
+  // La tablet la usa toda la casa: pasado un rato sin hablarle, la conversación empieza limpia
+  const caducaMs = role === "panel" ? config.panelConversacionMin * 60_000 : 0;
+  const history = sinPensamiento(sessionStore.get(sessionId, { caducaMs }));
   const entrada = {
     role: "user",
     content: fotos.length
