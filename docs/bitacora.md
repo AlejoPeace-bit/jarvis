@@ -2,6 +2,57 @@
 
 Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, cómo se probó y qué queda pendiente.
 
+## Identidad de voz de Jarvis (diciembre de 2026)
+
+Encargo: una identidad vocal propia. Voz masculina adulta, natural y serena; español latinoamericano, colombiana si hay una de calidad; conversacional; sin repeticiones ni reinicios; que se pueda interrumpir hablándole; sin esperas innecesarias; y una sección en Ajustes para escuchar, elegir, ajustar, guardar y recuperar la voz. Guía completa en `docs/voz.md`.
+
+### Qué entrega
+
+- **Voz natural generada en el servidor** (`server/voz.js`), con Azure Speech, Google Cloud Text-to-Speech o ElevenLabs, el que esté conectado. Las claves viven solo en variables de entorno; la pantalla pide audio. Sin ninguna clave todo sigue como antes, con la voz del aparato.
+- **Un solo motor de voz en la pantalla** (`public/centro/voz.js`) para el centro de control y el panel anterior. El motor que estaba en `public/panel.js` (`speak`, `callar`, `enFrases`) se mudó allí sin cambiar su comportamiento. La respuesta se pide por trozos: el primero corto para arrancar pronto, tres por delante mientras suena uno. Si la voz natural falla o tarda, lo que falta lo dice la voz del aparato.
+- **Sección «Identidad de voz Jarvis» en Ajustes**: muestras, elección, velocidad y los demás ajustes que cada voz admite de verdad, guardar y recuperar. La voz natural se guarda en el servidor (`/data/voz.json`): es la misma en todas las pantallas y sobrevive a reinicios y despliegues.
+- **Orden de las voces**: colombiana primero solo si es de calidad; después manda la calidad y, a igual calidad, el acento. Nunca gana una voz floja por ser latina.
+- **Interrumpir hablándole**, opcional por aparato y desactivada de fábrica. Al activarla, Jarvis mide cómo se oye a sí mismo por el micrófono de ese aparato para no interrumpirse solo. La grabación arranca con el primer sonido.
+- El núcleo del centro de control late con el volumen real de la voz natural.
+
+### Archivos
+
+Nuevos: `server/voz.js`, `public/centro/voz.js`, `public/centro/voz.css`, `docs/voz.md`, `test/voz.test.js`, `test/ayudas/voz-falsa.js`.
+Cambian: `server/index.js` (rutas `/api/voz`, `/api/voz/ajustes`, `/api/voz/hablar`; `vozNatural` en `/api/health`), `server/config.js`, `public/panel.js`, `public/panel.html`, `public/panel.css`, `public/centro/index.html`, `public/centro/centro.css`, `public/centro/nucleo.js`, `.env.example`, `README.md`, `docs/arquitectura.md`.
+
+### Decisiones
+
+- **Servicios**: se integraron los tres que aceptan una clave sencilla y tienen voces masculinas en español. Azure es el único con voz colombiana nativa y tiene nivel gratuito; Google Chirp 3 HD suena más natural pero solo trae español de Estados Unidos y de España; ElevenLabs es el más natural y es de pago pasado un cupo de prueba. Gemini-TTS no se integró (español latino en vista previa, sin capa gratuita, otra credencial, modelos que se retiran en 2027) y OpenAI se descartó (sus modelos de voz se apagan en enero de 2027). La comparación está en `docs/voz.md`.
+- **No se elige un servicio por el usuario**: con varios conectados, las voces de todos aparecen juntas para compararlas de oído en la tablet. La recomendada es solo el punto de partida.
+- **Respuesta por trozos y no audio en un solo archivo**: así la voz arranca con la primera frase. Los trozos siguientes agrupan varias frases para que la entonación no suene cortada.
+- **Sin dependencias nuevas**: las peticiones a los servicios usan `fetch` y la reproducción usa el audio del navegador.
+- **Tope diario de caracteres** (`VOZ_LIMITE_DIARIO`, 15.000 por defecto) para que un descuido no se vuelva una cuenta.
+- **La interrupción por voz viene desactivada**: en un lugar con televisor o conversación, cualquier voz cortaría a Jarvis, y eso se parecería a la falla que se acababa de corregir.
+- **La muestra no dice «Jarvis»**, para que no se despierte a sí mismo.
+
+### Pruebas
+
+- Pruebas automáticas: 66 (50 anteriores y 16 nuevas en `test/voz.test.js`), en Node 22 y 24.
+- En navegador, con la voz del aparato simulada, en `/centro/` y `/panel.html`: 51 comprobaciones (las de la entrega anterior, ahora sobre la sección nueva).
+- En navegador, con **audio real**: un servicio de voz simulado entrega MP3 de verdad (un tono distinto por trozo y por voz), el servidor de Jarvis los pide y el navegador los decodifica y los reproduce, mientras un medidor en la salida de audio registra qué suena y cuándo. 99 comprobaciones en las dos pantallas, todas bien: orden y unicidad de los trozos, que cada uno suene entero, pausas, arranque, repetición sin volver a gastar, interrupción al toque, reemplazo por una respuesta nueva, caída del servicio a mitad de respuesta, muestras con la voz y los ajustes elegidos, guardado y recuperación, interrupción hablando, eco propio, ruidos cortos y tamaño de la ventana.
+- Medido en ese ensayo: la voz empezó a sonar entre 0,2 y 0,4 s después de la respuesta de la IA con un servicio que tarda 140 ms por trozo; menos de 0,1 s con audio ya generado; Jarvis se calló unos 0,3 s después de que le hablaron encima.
+
+### Errores encontrados y corregidos en el camino
+
+- Al abrir la ventana se borraba el aviso de que la voz natural había fallado. Ahora se conserva hasta que la voz natural vuelve a sonar.
+- Solo se pedía el trozo siguiente al terminar el anterior. Ahora, mientras suena uno, los tres siguientes ya vienen en camino.
+- Al quitar un emoji quedaba su marca invisible y un espacio antes del punto. Ahora el texto queda limpio.
+- En el panel anterior un botón oculto seguía viéndose.
+
+### Pendiente
+
+- **Conectar un servicio de voz**: las claves las crea y las pega el dueño de la casa (pasos en `docs/voz.md`). Hasta entonces Jarvis habla con la voz del aparato y la sección lo dice.
+- **No probado con un servicio real ni en la tablet.** Falta oír las voces reales, confirmar que la tablet reproduce el audio y medir la espera real. El sistema de voz no se da por terminado hasta esa comprobación.
+- En el nivel gratuito de Azure las voces HD pueden no estar incluidas; si una no suena, la ventana lo dice y suena la del aparato.
+- La interrupción por voz depende del micrófono y del parlante de cada aparato: hay que probarla en la tablet, en su sitio.
+- La app del celular sigue con la voz del aparato; adoptar la voz natural es el paso siguiente.
+- Privacidad: lo que Jarvis dice en voz alta viaja como texto al servicio de voz que se conecte.
+
 ## Voz y conversación de la tablet (diciembre de 2026)
 
 Tras probar la pantalla nueva en la tablet se reportó que las respuestas se reiniciaban o se corregían al comenzar («se está corrigiendo de una información sin verificar cada vez que le pregunto algo nuevo») y que la voz no sonaba latina.
@@ -30,7 +81,7 @@ No se pudo oír la tablet ni reproducir con el modelo real, así que se cerraron
 
 - **Confirmar en la tablet** que las respuestas ya no se reinician. Si vuelve a pasar, anotar la frase exacta que dice Jarvis.
 - No se sabe qué voces tiene instaladas la tablet; se ve al abrir Ajustes.
-- La voz sigue siendo la del aparato hasta que exista la voz natural generada en el servidor.
+- La voz natural generada en el servidor llegó en la entrega siguiente: ver «Identidad de voz de Jarvis».
 
 ## Fase 2. Identidad visual (diciembre de 2026)
 

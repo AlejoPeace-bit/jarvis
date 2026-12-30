@@ -35,6 +35,7 @@ Jarvis es un solo servidor (Node y Express) organizado por capas. Ninguna capa s
 | Puerta de autorización | `server/puerta.js`, `server/acciones-casa.js` | Decide si una acción se hace, se rechaza o espera a una persona, y la anota. |
 | Gestor de dispositivos | `server/dispositivos.js` | Única entrada a Home Assistant: catálogo, estado en vivo, ejecución y comprobación. |
 | Servicios externos | `server/tools/`, `server/google.js`, `server/telegram.js`, `server/stt.js` | Agenda, correo, n8n, Notion, clima, voz a texto. |
+| Voz de Jarvis | `server/voz.js`, `public/centro/voz.js` | Voz natural generada en el servidor (Azure, Google o ElevenLabs) con la voz del aparato como respaldo; sección «Identidad de voz Jarvis». Ver `docs/voz.md`. |
 | Base de datos | `server/registro.js` | SQLite incluido en Node (`/data/jarvis.db`). Hoy guarda el registro de acciones. |
 | Seguridad y acceso | `server/index.js`, `server/intentos.js` | Claves y roles, freno a claves erradas, límite de peticiones. |
 
@@ -97,6 +98,7 @@ Tabla `acciones` en `/data/jarvis.db`: fecha, origen (`boton`, `ia`, `aprobacion
 | `GET /api/acciones` | Clave principal | Registro. Parámetros: `limite`, `desde` (milisegundos), `casa=1`. |
 | `GET /api/health` | Cualquier clave | Ahora incluye `casa` (en vivo o por consulta) y `registro` (motor de la base de datos). |
 | `GET /api/actividad?sessionId=` | Cualquier clave | Qué hace Jarvis ahora en esa conversación: `{ fase: "reposo" \| "procesando" \| "ejecutando", etiqueta }`. La pantalla lo consulta mientras espera la respuesta. La tablet solo ve sus propias conversaciones. |
+| `GET /api/voz`, `POST /api/voz/ajustes`, `POST /api/voz/hablar` | Cualquier clave | Voces disponibles, guardar la voz elegida y convertir un texto en audio. Detalle en `docs/voz.md`. |
 
 ## Agregar una acción nueva
 

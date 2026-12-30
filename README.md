@@ -50,7 +50,8 @@ Pruébalo: *"¿Qué tengo mañana?"*, *"Agéndame visita de obra el martes a las
 
 - **Micrófono**: si el servidor tiene `GROQ_API_KEY` (gratis en console.groq.com) u `OPENAI_API_KEY`, la app graba tu voz y la transcribe con Whisper en el servidor: funciona en iPhone, en la app instalada y en Fully Kiosk. Toca el micrófono, habla, y se envía solo cuando haces una pausa (o toca otra vez para enviar). Sin esa clave usa el reconocimiento del navegador.
 - **Manos libres** (icono de audífonos): al terminar de responder vuelve a escuchar. Ideal con el celular en un soporte o una tablet en la pared.
-- **Voz de respuesta**: en Ajustes puedes elegir la voz del sistema (las "Google español" en Android y las "Mónica/Paulina/Jorge" en Apple suenan bien) y la velocidad.
+- **Voz de respuesta**: en la app del celular, en Ajustes puedes elegir la voz del sistema (las "Google español" en Android y las "Mónica/Paulina/Jorge" en Apple suenan bien) y la velocidad.
+- **Identidad de voz Jarvis** (tablet): Jarvis puede hablar con una voz natural generada en el servidor (Azure, Google o ElevenLabs). En Ajustes, la sección «Identidad de voz Jarvis» deja escuchar muestras, elegir la voz, ajustar velocidad y lo demás que permita cada voz, y guardarla. Sin un servicio conectado habla la voz del aparato. Cómo conectarlo: `docs/voz.md`.
 - En escritorio, mantén presionada la **barra espaciadora** para hablar.
 
 ## Videos y podcasts
@@ -141,9 +142,10 @@ server/
   dispositivos.js gestor de dispositivos: única entrada a Home Assistant, estado en vivo, ejecutar y comprobar
   registro.js     base de datos (SQLite en /data/jarvis.db) y registro de acciones
   casa.js         identificador y foto de fondo de cada espacio
+  voz.js          voz natural de Jarvis: catálogo de voces, elección guardada y síntesis con Azure, Google o ElevenLabs
   tools/          una herramienta por archivo (agenda, correo, n8n, casa, hora, memoria, historial)
 public/           la PWA (index.html, app.js, styles.css, sw.js, manifest, íconos)
-docs/             arquitectura y registro de evolución
+docs/             arquitectura, identidad visual, voz y registro de evolución
 test/             pruebas automáticas (npm test), con un Home Assistant simulado
 ```
 

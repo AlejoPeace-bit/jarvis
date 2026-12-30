@@ -9,6 +9,7 @@ import { buildToolset } from "./tools/index.js";
 import * as googleAuth from "./google.js";
 import { crearFreno } from "./intentos.js";
 import { sttAvailable, transcribe } from "./stt.js";
+import { voz } from "./voz.js";
 import { getWeather } from "./tools/clima.js";
 import { readLista, applyLista } from "./tools/lista.js";
 import { readTimers, removeTimer } from "./tools/temporizador.js";
@@ -105,6 +106,7 @@ app.get("/api/health", requireAuth, (req, res) => {
     registro: estadoRegistro(),
     youtube: toolset.status.youtube,
     voz: sttAvailable(),
+    vozNatural: voz.resumen(),
     telegram: telegramListo(),
     bitacora: toolset.status.bitacora,
     cotizaciones: toolset.status.cotizaciones,
@@ -153,6 +155,33 @@ app.post("/api/chat", requireAuth, rateLimit, express.json({ limit: "7mb" }), as
     const raw = err?.error?.error?.message || err?.message || "Error desconocido";
     res.status(500).json({ error: mensajeClaro(raw, err?.status) });
   }
+});
+
+// ---------- Identidad de voz ----------
+// La pantalla pide aquí el catálogo y el audio; las claves de los servicios no salen del servidor.
+const responderVoz = (res, err) => {
+  if (!err.motivo) console.error("Error en la voz:", err);
+  res.status(err.estado || 500).json({ error: err.motivo ? err.message : "No se pudo generar la voz.", motivo: err.motivo || "servicio" });
+};
+app.get("/api/voz", requireAuth, async (req, res) => {
+  try { res.json(await voz.estado()); } catch (err) { responderVoz(res, err); }
+});
+app.post("/api/voz/ajustes", requireAuth, rateLimit, async (req, res) => {
+  try { res.json(await voz.guardar(req.body || {})); } catch (err) { responderVoz(res, err); }
+});
+// Una respuesta se pide por frases, así que este camino tiene su propio límite: 120 peticiones por minuto por equipo
+const pedidosDeVoz = new Map();
+app.post("/api/voz/hablar", requireAuth, async (req, res) => {
+  const ahora = Date.now();
+  const recientes = (pedidosDeVoz.get(req.ip) || []).filter((t) => ahora - t < 60_000);
+  if (recientes.length >= 120) return res.status(429).json({ error: "Demasiadas peticiones de voz. Espera un momento.", motivo: "limite" });
+  recientes.push(ahora); pedidosDeVoz.set(req.ip, recientes);
+  if (pedidosDeVoz.size > 500) for (const [ip, ts] of pedidosDeVoz) if (ahora - ts.at(-1) > 60_000) pedidosDeVoz.delete(ip);
+  try {
+    const { texto, voz: id, ajustes } = req.body || {};
+    const { audio, voz: usada } = await voz.sintetizar(texto, { voz: typeof id === "string" ? id : "", ajustes: ajustes && typeof ajustes === "object" ? ajustes : undefined });
+    res.set({ "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-Voz": usada }).send(audio);
+  } catch (err) { responderVoz(res, err); }
 });
 
 // Qué hace Jarvis ahora en esta conversación: la pantalla lo consulta mientras espera la respuesta

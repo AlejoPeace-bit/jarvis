@@ -248,4 +248,3 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
   body.video-open .player-video { flex: none; aspect-ratio: 16 / 9; }
 }
 
-#vozMsg:empty { display: none; }

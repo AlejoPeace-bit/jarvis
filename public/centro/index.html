@@ -12,6 +12,7 @@
   <link rel="preload" href="/centro/fuentes/figtree-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/centro/fuentes/saira-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/centro/centro.css" />
+  <link rel="stylesheet" href="/centro/voz.css" />
 </head>
 <body data-pantalla="centro" data-boton="el núcleo">
   <main id="app">
@@ -153,14 +154,11 @@
       <label class="row"><input type="checkbox" id="setWake" checked /> Activar con la palabra «Jarvis»</label>
       <label class="row"><input type="checkbox" id="setConv" checked /> Conversación continua</label>
       <label class="row"><input type="checkbox" id="setVoice" checked /> Responder con voz</label>
-      <label><span>Velocidad de la voz · <span id="rateLabel">1.0</span></span>
-        <input type="range" id="setRate" min="0.7" max="1.4" step="0.05" value="1" />
-      </label>
-      <label>Voz
-        <select id="setVoz"></select>
-      </label>
-      <p class="s" id="vozMsg"></p>
-      <button type="button" id="btnProbarVoz" class="b">Probar la voz</button>
+      <section class="vz-seccion" aria-labelledby="vozTitulo">
+        <h3 id="vozTitulo">Identidad de voz Jarvis</h3>
+        <p id="vozResumen"></p>
+        <button type="button" id="btnVozIdentidad" class="vz-b">Escuchar, elegir y ajustar la voz</button>
+      </section>
       <div id="photoRow" hidden>
         <label>Foto de un espacio
           <select id="photoRoom"></select>
@@ -179,6 +177,7 @@
 
   <script src="/centro/nucleo.js"></script>
   <script src="/centro/centro.js"></script>
+  <script src="/centro/voz.js"></script>
   <script src="/panel.js"></script>
 </body>
 </html>

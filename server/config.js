@@ -38,6 +38,20 @@ export const config = {
   // La tablet es de toda la casa: su conversación se olvida tras estos minutos sin hablarle (0 = nunca)
   panelConversacionMin: Number(env.PANEL_CONVERSACION_MIN ?? 30) || 0,
 
+  // Voz natural de Jarvis: se enciende con la clave de al menos un servicio. Sin ninguna, habla el aparato.
+  voz: {
+    azureKey: env.AZURE_SPEECH_KEY || "",
+    azureRegion: (env.AZURE_SPEECH_REGION || "").toLowerCase().replace(/[^a-z0-9]/g, ""),
+    googleKey: env.GOOGLE_TTS_KEY || "",
+    elevenKey: env.ELEVENLABS_API_KEY || "",
+    elevenModelo: env.ELEVENLABS_MODEL || "eleven_v4_turbo",
+    // Tope de caracteres generados por día (0 = sin tope). 15.000 al día no pasan de la capa gratuita de Azure.
+    // Vacío o mal escrito cuenta como el valor por defecto, no como «sin tope».
+    limiteDiario: (() => { const n = Number((env.VOZ_LIMITE_DIARIO || "").trim() || 15000); return Number.isFinite(n) && n >= 0 ? n : 15000; })(),
+    // Solo para pruebas: otra dirección para cada servicio
+    azureUrl: env.AZURE_SPEECH_URL || "", googleUrl: env.GOOGLE_TTS_URL || "", elevenUrl: env.ELEVENLABS_URL || "",
+  },
+
   // Búsqueda en internet (la hace Anthropic; unos 10 USD por cada 1000 búsquedas). WEB_SEARCH=off la apaga.
   webSearch: !/^(off|0|false|no)$/i.test(env.WEB_SEARCH || ""),
   // País para afinar la búsqueda (dos letras). El servicio no admite todos; "CO" lo rechaza, por eso va vacío:
