@@ -13,6 +13,7 @@
   <link rel="preload" href="/centro/fuentes/saira-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/centro/centro.css" />
   <link rel="stylesheet" href="/centro/voz.css" />
+  <link rel="stylesheet" href="/centro/escucha.css" />
 </head>
 <body data-pantalla="centro" data-boton="el núcleo">
   <main id="app">
@@ -159,6 +160,11 @@
         <p id="vozResumen"></p>
         <button type="button" id="btnVozIdentidad" class="vz-b">Escuchar, elegir y ajustar la voz</button>
       </section>
+      <section class="vz-seccion" aria-labelledby="escuchaTitulo">
+        <h3 id="escuchaTitulo">Diagnóstico de escucha</h3>
+        <p>Comprueba cómo te oye Jarvis: nivel del micrófono, qué entendió y cuánto tardó.</p>
+        <button type="button" id="btnEscucha" class="vz-b">Probar el micrófono y el reconocimiento</button>
+      </section>
       <div id="photoRow" hidden>
         <label>Foto de un espacio
           <select id="photoRoom"></select>
@@ -178,6 +184,7 @@
   <script src="/centro/nucleo.js"></script>
   <script src="/centro/centro.js"></script>
   <script src="/centro/voz.js"></script>
+  <script src="/centro/escucha.js"></script>
   <script src="/panel.js"></script>
 </body>
 </html>

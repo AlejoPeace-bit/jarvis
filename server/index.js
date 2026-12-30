@@ -8,7 +8,8 @@ import { sessionStore } from "./memory.js";
 import { buildToolset } from "./tools/index.js";
 import * as googleAuth from "./google.js";
 import { crearFreno } from "./intentos.js";
-import { sttAvailable, transcribe } from "./stt.js";
+import { sttAvailable, sttResumen, transcribe, transcribirDetalle } from "./stt.js";
+import * as escucha from "./escucha.js";
 import { voz } from "./voz/index.js";
 import { getWeather } from "./tools/clima.js";
 import { readLista, applyLista } from "./tools/lista.js";
@@ -116,23 +117,60 @@ app.get("/api/health", requireAuth, (req, res) => {
 });
 
 // Voz a texto: el navegador manda el audio grabado (webm/ogg/mp4) como cuerpo crudo
+const audioCrudo = express.raw({ type: ["audio/*", "application/octet-stream"], limit: "15mb" });
 app.post(
   "/api/transcribe",
   requireAuth,
   rateLimit,
-  express.raw({ type: ["audio/*", "application/octet-stream"], limit: "15mb" }),
+  audioCrudo,
   async (req, res) => {
     if (!sttAvailable()) return res.status(503).json({ error: "La voz del servidor no está configurada." });
     if (!req.body || !req.body.length) return res.status(400).json({ error: "No llegó audio." });
+    const tipo = req.get("content-type") || "audio/webm";
+    // Etapa A del registro por etapas: llegó un audio. El audio no se guarda, solo su tamaño y lo que midió la pantalla.
+    const turno = escucha.abrir({ rol: req.role, A: { bytes: req.body.length, formato: tipo.split(";")[0].slice(0, 30), ...escucha.leerCaptura(req.get("x-captura")) } });
     try {
-      const text = await transcribe(req.body, req.get("content-type") || "audio/webm");
-      res.json({ text });
+      const r = await transcribirDetalle(req.body, tipo);
+      escucha.anotarB(turno, r);
+      res.json({ text: r.text, turno, seguridad: r.seguridad, motivo: r.text ? undefined : r.motivo });
     } catch (err) {
+      escucha.anotarB(turno, { error: err.motivo || "servicio" });
       console.error("Error en /api/transcribe:", err.message);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: err.message, motivo: err.motivo || "servicio" });
     }
   },
 );
+
+// ---------- Diagnóstico de escucha ----------
+// Qué motor transcribe, el registro por etapas y la prueba guiada de Ajustes. Nada de esto guarda audio.
+app.get("/api/escucha", requireAuth, (req, res) => {
+  res.json({ rol: req.role, motor: sttResumen(), ...escucha.estado({ rol: req.role }) });
+});
+// Guardar el texto de los turnos es decisión de quien tiene la clave principal, y se apaga solo
+app.post("/api/escucha/modo", requireAuth, soloPrincipal, rateLimit, (req, res) => {
+  res.json({ modo: escucha.fijarModo(req.body?.activo === true) });
+});
+app.post("/api/escucha/borrar", requireAuth, soloPrincipal, rateLimit, (req, res) => {
+  escucha.borrar();
+  res.json({ ok: true });
+});
+// Prueba guiada: transcribe una grabación y la compara con la frase que se pidió leer. `contexto=0` la transcribe
+// sin el texto de contexto, para comparar. El texto vuelve a quien hizo la prueba y no se guarda.
+app.post("/api/escucha/probar", requireAuth, rateLimit, audioCrudo, async (req, res) => {
+  if (!sttAvailable()) return res.status(503).json({ error: "La voz del servidor no está configurada.", motivo: "sin_servicio" });
+  if (!req.body || !req.body.length) return res.status(400).json({ error: "No llegó audio.", motivo: "sin_audio" });
+  const tipo = req.get("content-type") || "audio/webm";
+  const esperado = typeof req.query.esperado === "string" ? req.query.esperado.slice(0, 200) : "";
+  const turno = escucha.abrir({ rol: req.role, origen: "prueba", A: { bytes: req.body.length, formato: tipo.split(";")[0].slice(0, 30), ...escucha.leerCaptura(req.get("x-captura")) } });
+  try {
+    const r = await transcribirDetalle(req.body, tipo, { contexto: req.query.contexto !== "0" });
+    escucha.anotarB(turno, r);
+    res.json({ texto: r.text, motivo: r.text ? "" : r.motivo, seguridad: r.seguridad, sinVoz: r.sinVoz, tramos: r.tramos, servicio: r.servicio, modelo: r.modelo, ms: r.ms, segundos: r.segundos, bytes: r.bytes, contexto: r.contexto, comparacion: esperado ? escucha.comparar(esperado, r.text) : null });
+  } catch (err) {
+    escucha.anotarB(turno, { error: err.motivo || "servicio" });
+    res.status(err.estado === 429 ? 429 : 502).json({ error: err.message, motivo: err.motivo || "servicio" });
+  }
+});
 
 // Foto adjunta: llega como data URL (data:image/jpeg;base64,...) ya reducida por la app
 function leerFoto(dataUrl) {
@@ -141,16 +179,20 @@ function leerFoto(dataUrl) {
 }
 
 app.post("/api/chat", requireAuth, rateLimit, express.json({ limit: "7mb" }), async (req, res) => {
-  const { message, sessionId, image } = req.body || {};
+  const { message, sessionId, image, turno } = req.body || {};
   const foto = image && req.role === "admin" ? leerFoto(image) : null;
   if (image && !foto) return res.status(400).json({ error: req.role === "admin" ? "La foto no se pudo leer (usa JPG o PNG)." : "Las fotos solo se envían desde la app principal." });
   const texto = typeof message === "string" ? message.trim() : "";
   if (!texto && !foto) return res.status(400).json({ error: "Falta el mensaje." });
   const sid = sessionFor(req, sessionId);
+  const inicio = Date.now();
   try {
     const result = await runAgent({ sessionId: sid, message: texto.slice(0, 4000), role: req.role, images: foto ? [foto] : [] });
+    // Etapas C, D y E del registro por etapas: qué se le mandó a la IA, qué herramientas eligió y cómo terminó
+    escucha.anotarChat(turno, { rol: req.role, texto, ms: Date.now() - inicio, acciones: result.actions, respuesta: result.reply });
     res.json({ ...result, sessionId: sid.replace(/^panel-/, "") });
   } catch (err) {
+    escucha.anotarChat(turno, { rol: req.role, texto, ms: Date.now() - inicio, error: true });
     console.error("Error en /api/chat:", err);
     const raw = err?.error?.error?.message || err?.message || "Error desconocido";
     res.status(500).json({ error: mensajeClaro(raw, err?.status) });

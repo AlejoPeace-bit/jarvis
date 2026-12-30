@@ -2,6 +2,48 @@
 
 Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, cómo se probó y qué queda pendiente.
 
+## Diagnóstico de escucha (diciembre de 2026)
+
+Encargo: auditar el reconocimiento de voz, porque desde la tablet, a uno o dos metros, Jarvis capta la voz pero no reconoce bien lo que se dice. Primero el diagnóstico con evidencia; después, solo las correcciones aprobadas. Esta entrega es la parte de **medición**: no cambia cómo escucha Jarvis ni el motor.
+
+### Qué entrega
+
+- **Diagnóstico de escucha** en Ajustes (centro de control y panel anterior): micrófono en vivo, prueba guiada a distintas distancias y registro por etapas. Guía en `docs/escucha.md`.
+- **Registro por etapas** de cada turno: A audio recibido, B texto reconocido, C texto enviado a la IA, D herramienta elegida, E acción o respuesta. Vive en la memoria del servidor, guarda 40 turnos y nunca audio.
+- **El texto solo se guarda con un modo de diagnóstico** que enciende la clave principal, dura 30 minutos y al apagarse borra el texto.
+- **El registro del servidor ya no escribe lo que se dijo**: antes anotaba los primeros 160 caracteres de cada transcripción.
+- La transcripción informa la **seguridad del motor** y el motivo cuando descarta algo; los fallos del servicio llegan con su causa (límite, clave, sin respuesta).
+- Si el servicio retira el modelo que venía funcionando, se sigue con el siguiente sin reiniciar el servidor.
+
+### Archivos
+
+Nuevos: `server/escucha.js`, `public/centro/escucha.js`, `public/centro/escucha.css`, `test/escucha.test.js`, `test/ayudas/escucha-falsa.js`, `docs/escucha.md`.
+Cambian: `server/stt.js` (`transcribirDetalle`, `sttResumen`, el filtro informa seguridad y tramos, registro sin texto), `server/index.js` (rutas `/api/escucha…`; `/api/transcribe` devuelve el turno; `/api/chat` lo recibe), `server/config.js` (`STT_URL`, solo para pruebas), `public/panel.js` (mide cada grabación, la envía con sus medidas, y ofrece al diagnóstico el medidor y la grabación de prueba), `public/centro/index.html` y `public/panel.html` (la sección en Ajustes).
+
+### Decisiones
+
+- **No se cambia el motor todavía.** Sin medir en la tablet no se sabe si el problema está en la captura o en el reconocimiento; la ventana existe para separarlo.
+- **La escucha de siempre no cambia**: mismos filtros del micrófono, mismos tiempos (1,8 s de silencio, 7 s sin voz, 45 s de tope) y mismo motor. Se comprobó repitiendo el ensayo de captura antes y después: mismas duraciones y mismos cortes en las siete escenas.
+- **La prueba usa el camino real** (micrófono, detector y grabadora de siempre) y el motor real, pero no llega a la IA: no ejecuta nada.
+- **Sin audio guardado y sin texto por defecto.** Guardar texto es decisión de quien tiene la clave principal, es temporal y solo cubre turnos de voz.
+- **Las pruebas de la visita viven en la pantalla**, no en el aparato ni en el servidor.
+- **Las frases de prueba no llevan números ni nombres**: un número puede escribirse de varias maneras y falsearía la cuenta.
+- **El ruido del lugar** se toma como el volumen del quinto más callado de la grabación, la misma medida con la que se analizaron los audios en el ensayo.
+- **Con la ventana abierta, la palabra de activación queda en pausa.**
+
+### Pruebas
+
+- 86 pruebas automáticas en Node 22 y Node 24 (13 nuevas): qué se le pide al motor, el registro sin texto, la privacidad del registro por etapas (sin modo no hay texto; al apagar o vencer se borra; la tablet no ve lo del celular ni puede encender el modo), la comparación palabra por palabra, las rutas con un servidor de verdad y un motor simulado, y que los tiempos de la escucha siguen iguales.
+- Ensayo en navegador con micrófono simulado, motor e IA simulados: 40 comprobaciones en tablet horizontal (1280×800), vertical (800×1280), celular (390×844) y panel anterior.
+- Ensayo de captura repetido antes y después del cambio: mismos resultados.
+
+No probado: la tablet, el motor real con una voz real, ni la palabra de activación en pausa (el ensayo no la tiene).
+
+### Pendiente
+
+- La prueba en la tablet a 1 y 2 m, que es la que dice dónde está el problema.
+- Las correcciones propuestas en el diagnóstico, a la espera de aprobación: usar la seguridad del motor para preguntar antes de actuar, no perder lo que sigue a una pausa, guardar el segundo anterior a la activación, respaldo al llegar al límite del servicio y, como interruptores de prueba, perfil de micrófono, contexto neutro, escucha automática más corta y un segundo motor.
+
 ## Voz con varios proveedores (diciembre de 2026)
 
 Encargo: que la voz de Jarvis no dependa de un solo proveedor. Una capa de voz independiente con un adaptador por servicio (Azure, Google y, opcional, ElevenLabs), biblioteca unificada de voces, elección de proveedor desde Ajustes, respaldo automático, panel de consumo con límites internos, claves solo en el servidor y pruebas que distingan lo simulado de lo real. Antes de cambiar nada se revisó lo ya construido en la entrega anterior. Guía completa en `docs/voz.md`.
