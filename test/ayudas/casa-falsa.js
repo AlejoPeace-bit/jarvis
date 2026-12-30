@@ -68,6 +68,7 @@ export async function casaFalsa({ aparatos = [], token = "token-de-prueba" } = {
   });
   const wss = new WebSocketServer({ server, path: "/api/websocket" });
   wss.on("connection", (ws) => {
+    if (opciones.caida) return ws.terminate(); // caída del todo: tampoco acepta conexiones en vivo nuevas
     clientes.set(ws, 0);
     ws.on("close", () => clientes.delete(ws));
     ws.send(JSON.stringify({ type: "auth_required", ha_version: "2026.12.4" }));

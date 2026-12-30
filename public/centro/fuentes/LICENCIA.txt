@@ -1,0 +1,9 @@
+Tipografías incluidas en esta carpeta, servidas desde el propio Jarvis para no depender de terceros:
+
+- Figtree, de Erik Kennedy. Licencia SIL Open Font License 1.1.
+  https://github.com/erikdkennedy/figtree
+- Saira, de Omnibus-Type. Licencia SIL Open Font License 1.1.
+  https://github.com/Omnibus-Type/Saira
+
+Texto de la licencia: https://openfontlicense.org/open-font-license-official-text/
+Los archivos son el subconjunto latino publicado por Google Fonts, sin modificar.

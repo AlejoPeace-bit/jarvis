@@ -2,6 +2,70 @@
 
 Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, cómo se probó y qué queda pendiente.
 
+## Fase 2. Identidad visual (diciembre de 2026)
+
+### Qué entrega
+
+- **Pantalla nueva en `/centro/`**, con la identidad descrita en `docs/identidad.md`: negro grafito, azul eléctrico y cian, vidrio moderado, tipografías propias e iconos de línea. Se diseñó primero para la tablet en horizontal y se adapta a vertical y a celular.
+- **Núcleo animado con siete estados reales:** reposo, escuchando, procesando, respondiendo, ejecutando, error y desconectado. «Error» y «Desconectado» quedan separados.
+- **El servidor informa qué hace Jarvis.** Mientras se espera una respuesta, la pantalla sabe si Jarvis piensa o ejecuta una acción con efecto, y qué acción es.
+- **La casa en la pantalla de inicio:** una tarjeta por espacio con su foto (atenuada si la luz está apagada), botón de lámpara para encender o apagar, cuántas luces hay encendidas y «Apagar todo».
+- **Las pantallas anteriores no cambian.** `/panel.html` y la app siguen igual; el panel solo gana un enlace a la pantalla nueva en Ajustes.
+
+### Archivos
+
+| Archivo | Cambio |
+|---|---|
+| `public/centro/index.html`, `centro.css`, `centro.js` | Nuevos. La pantalla, sus estilos y lo que pinta con los datos reales. |
+| `public/centro/nucleo.js` | Nuevo. Dibujo del núcleo y sus siete estados. |
+| `public/centro/fuentes/` | Nuevo. Figtree y Saira (SIL OFL 1.1), servidas por Jarvis. |
+| `public/panel.js` | Avisa a quien lo escuche de cada cambio de estado, de la casa, de las órdenes en curso y del volumen del micrófono, y publica `window.JarvisPanel`. Consulta `/api/actividad` mientras espera una respuesta. El aspecto del panel anterior no cambia. |
+| `public/panel.css`, `public/panel.html` | La campana de los recordatorios pasa a la hoja de estilos; enlace a la pantalla nueva en Ajustes. |
+| `public/sw.js` | `/centro` queda fuera de la copia sin conexión, igual que `/panel`. |
+| `server/agent.js` | Lleva la actividad de cada conversación (`actividadDe`). |
+| `server/tools/index.js` | `efecto()`: dice si una herramienta cambia algo. |
+| `server/index.js` | `GET /api/actividad`. |
+| `test/fase2.test.js` | Nuevo. Cinco pruebas. |
+| `test/ayudas/casa-falsa.js` | La caída simulada tampoco acepta conexiones en vivo nuevas. |
+| `docs/identidad.md` | Nuevo. |
+
+### Decisiones
+
+- **Una dirección aparte.** La pantalla nueva se puede probar sin tocar la que está en uso; el cambio en la tablet es abrir otra dirección.
+- **No se duplicó la lógica.** La pantalla nueva carga el mismo `panel.js` (voz, casa, listas, reproductor, alarmas) y solo cambia lo que se ve. Así un arreglo sirve para las dos y la pantalla nueva hereda lo ya probado en la casa.
+- **El estado «ejecutando» lo define el servidor, no el texto de la respuesta.** Sale de la misma clasificación que usa el registro de acciones.
+- **Sin controles que todavía no existen.** La propuesta visual traía modos (Mañana, Noche, Salida) y barras de lluvia por hora; no se incluyen porque hoy no hay rutinas ni ese dato. Tampoco hay botón de lámpara donde no hay luces conectadas.
+- **Consulta cada 5 s en el inicio.** El servidor responde de memoria (no llama a Home Assistant), así que un interruptor tocado en la pared se ve en la pantalla en pocos segundos. Los avisos en vivo quedan para la fase 3.
+- **Tipografías locales.** La pantalla no pide nada a terceros para dibujarse. La palabra de activación y YouTube siguen cargando lo suyo, como antes.
+
+### Pruebas
+
+`npm test`: 40 pruebas, todas pasan en Node 22.24 y en Node 24.24 (35 anteriores y 5 nuevas).
+
+- Nuevas: la actividad pasa por procesando y ejecutando y vuelve a reposo aunque la respuesta falle; solo cuenta como ejecutar lo que cambia algo; la página nueva tiene todos los elementos que la lógica compartida busca; no carga nada de terceros; el servidor la entrega y `/api/actividad` exige clave.
+- En navegador (Playwright) con el servidor real y un Home Assistant simulado, 49 comprobaciones en 1280 × 800, 800 × 1280 y 390 × 844: los siete estados aparecen con su causa real (micrófono del navegador, orden lenta, interruptor que no responde, casa caída, tablet sin red); la lámpara de una tarjeta cambia la luz en la casa y un interruptor que no responde no queda encendido en la pantalla; un cambio hecho por fuera aparece solo; con la casa caída no se afirma el estado de las luces y la pantalla se recupera sola; abrir un espacio, apagar desde ahí y «Apagar todo» llegan a la casa. El panel anterior carga y enciende una luz igual que antes.
+- Tamaños revisados además: 960 × 600, 1024 × 768, 1180 × 820, 1366 × 1024 y 1920 × 1080, con seis y con ocho espacios, con y sin fotos, y con una respuesta larga. Nada se desborda.
+- Consola: sin errores, salvo el aviso del navegador cuando se simula la caída de la casa (la respuesta de error es la esperada).
+- Rendimiento medido en el navegador de pruebas (sin tarjeta gráfica): en reposo el núcleo usa cerca del 5 % de un núcleo de procesador; los archivos propios de la pantalla pesan 167 KB.
+
+**No probado todavía:** la pantalla nueva no se ha abierto en la tablet real. Falta ver ahí la fluidez del núcleo, el tamaño de los textos a la distancia de uso y la voz de punta a punta. La conversación se probó con respuestas simuladas, porque el entorno de pruebas no tiene clave del modelo.
+
+### Errores encontrados y corregidos en el camino
+
+- En el inicio la casa solo se consultaba cada 60 s: un cambio hecho en la pared tardaba en verse. Ahora, en la pantalla nueva, cada 5 s.
+- El núcleo se deformaba en tablets angostas. Ahora es siempre redondo.
+- Durante una orden dada con un botón el texto decía «Listo» mientras el núcleo mostraba «Ejecutando». Ahora dice «Enviando la orden a la casa…».
+
+### Pendiente
+
+- Prueba en la tablet real (ver arriba) y decidir cuándo pasa a ser la pantalla de inicio.
+- Fotos de los espacios que aún no tienen.
+- La app del celular conserva su aspecto; adoptará esta identidad más adelante.
+
+### Siguiente
+
+Fase 3, panel principal: organizar los módulos por importancia y disponibilidad real, notificaciones y avisos en vivo desde el servidor.
+
 ## Fase 1. Arquitectura del cerebro (diciembre de 2026)
 
 ### Qué entrega
@@ -56,7 +120,9 @@ Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, c�
 - En Node 20 arranca igual, sin base de datos (registro en memoria) y por consulta directa.
 - Imagen de Docker construida con `node:24-alpine` y ejercitada contra la casa simulada: casa en vivo, base de datos en el volumen, botones del panel, rechazos y registro que sobrevive a un reinicio. En reposo usa unos 134 MB.
 
-**No probado todavía:** nada de esto se ha ejecutado contra la casa real. Falta comprobar en la instalación: que la conexión en vivo se establece con la dirección interna de Home Assistant, cuánto tardan los interruptores Tuya en confirmar (si pasan de 5 segundos hay que subir `HA_ESPERA_MS`) y el envío real de un correo aprobado.
+**Probado en la casa real (29 de diciembre de 2026, ya publicado):** encender una luz desde la tablet, preguntar qué luces están encendidas y una pregunta de actualidad con búsqueda en internet. Las tres funcionaron.
+
+**No probado todavía:** la tarjeta de aprobación de un correo (se prueba desde la app del celular, porque la tablet no tiene correo) y cuánto tardan los interruptores Tuya en confirmar (si pasan de 5 segundos hay que subir `HA_ESPERA_MS`).
 
 ### Errores encontrados y corregidos en el camino
 
@@ -68,7 +134,7 @@ Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, c�
 
 ### Pendiente
 
-- Prueba real en la casa (ver arriba).
+- Lo que falta de la prueba real en la casa (ver arriba).
 - Las cámaras y la cerradura siguen sin controles en Home Assistant: Jarvis responde que están pendientes de conexión.
 - Sesiones por aparato, cabeceras de seguridad, usuario sin privilegios en la imagen y quitar los datos personales del texto por defecto: fase 9.
 - Avisos en vivo hacia las pantallas (hoy el panel sigue consultando cada 8 segundos): fase 3, con la interfaz nueva.
@@ -76,7 +142,7 @@ Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, c�
 
 ### Siguiente
 
-Fase 2, identidad visual: aplicar la propuesta aprobada, con el núcleo de siete estados (falta separar «Error» de «Desconectado»).
+Fase 2, identidad visual (arriba).
 
 ## Búsqueda en internet (diciembre de 2026)
 
@@ -85,7 +151,7 @@ El registro del servicio mostraba «búsqueda web desactivada: Country code CO i
 - Archivos: `server/agent.js`, `server/config.js`, `server/index.js`, `.env.example`, `README.md`, `test/agent.test.js`.
 - Decisión: no enviar país por defecto (la ciudad y la zona horaria ubican los resultados) y, si el servicio rechaza la ubicación, buscar sin ella en vez de apagar la búsqueda. El estado se informa en `/api/health` (`busquedaWeb`).
 - Pruebas: la prueba de internet cubre el rechazo del país, el de la ubicación y la organización sin búsqueda.
-- Pendiente: confirmarlo contra el servicio real con una pregunta de actualidad.
+- Confirmado en la instalación el 29 de diciembre de 2026 con una pregunta de actualidad.
 
 ## Arreglos previos (diciembre de 2026)
 

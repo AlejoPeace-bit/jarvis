@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Jarvis · Centro de control</title>
+  <meta name="description" content="Centro de control de la casa con Jarvis" />
+  <meta name="theme-color" content="#0b0d10" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="icon" href="/icons/icon-192.png" />
+  <link rel="preload" href="/centro/fuentes/figtree-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/centro/fuentes/saira-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/centro/centro.css" />
+</head>
+<body data-pantalla="centro" data-boton="el núcleo">
+  <main id="app">
+    <header id="cab">
+      <div id="time" class="num">--:--</div>
+      <div id="fecha"><b id="date">&nbsp;</b><span id="con">Conectando…</span></div>
+    </header>
+
+    <!-- Jarvis: el núcleo es el botón para hablarle -->
+    <section id="jarvis" aria-label="Jarvis">
+      <button type="button" id="btnMic" aria-label="Hablar con Jarvis" aria-pressed="false">
+        <canvas id="cv"></canvas>
+        <span id="orb" hidden></span>
+      </button>
+      <div id="habla">
+        <div id="fase" role="status">En reposo</div>
+        <div id="status" class="s">Iniciando…</div>
+        <div id="orden" class="s">Enviando la orden a la casa…</div>
+        <p id="transcript" aria-live="polite"></p>
+        <p id="saludo"></p>
+        <div id="sources" class="s" hidden></div>
+      </div>
+      <div id="frases" aria-label="Frases para probar"></div>
+      <button type="button" id="cierra" aria-label="Cerrar"></button>
+    </section>
+
+    <section id="casa">
+      <header id="resumen">
+        <div>
+          <h2 id="cuenta">&nbsp;</h2>
+          <p class="s" id="equipos">&nbsp;</p>
+        </div>
+        <div class="acc">
+          <button type="button" class="b" id="btnHouseOff" hidden>Apagar todo</button>
+          <button type="button" class="b ico" id="btnSettings" aria-label="Ajustes"></button>
+        </div>
+      </header>
+
+      <div id="cuartos" data-vacio="Conectando con la casa…"></div>
+
+      <div id="info">
+        <section>
+          <h3>Agenda de hoy</h3>
+          <ul class="list" id="agenda"><li class="muted">Cargando…</li></ul>
+          <ul class="reminders" id="reminders" hidden></ul>
+        </section>
+        <section id="weather">
+          <h3>Clima</h3>
+          <div class="fila">
+            <span id="wIco" aria-hidden="true"></span><span id="wIcon" hidden></span>
+            <span class="num gr"><span id="wTemp">--</span>°</span>
+            <span class="cl"><span id="wDesc">Cargando clima…</span><small>Máx. <b id="wMax">--</b>° · mín. <b id="wMin">--</b>°</small></span>
+          </div>
+          <p class="s w2">Lluvia <b id="wRain">--</b>&nbsp;% · Humedad <b id="wHum">--</b>&nbsp;%</p>
+          <p class="s w2">Mañana <b id="wTomorrow">--</b></p>
+          <div id="spend" hidden>
+            <h3>Gasto de <span id="spendMonth"></span></h3>
+            <div class="num" id="spendTotal">$0</div>
+            <div class="s" id="spendCats"></div>
+          </div>
+        </section>
+        <section>
+          <div id="timersCard">
+            <h3>Temporizadores</h3>
+            <div class="timers-list" id="timers"><p class="muted empty">Ninguno activo</p></div>
+          </div>
+          <h3>Mercado <button type="button" class="link" id="btnClearDone" title="Quitar los comprados">limpiar</button></h3>
+          <form id="shopForm" autocomplete="off">
+            <input id="shopInput" type="text" placeholder="Agregar…" maxlength="80" aria-label="Agregar a la lista" />
+            <button type="submit" aria-label="Agregar">+</button>
+          </form>
+          <ul class="list check" id="shopping"><li class="muted">Cargando…</li></ul>
+        </section>
+        <section>
+          <h3>Entretenimiento</h3>
+          <form id="mediaForm" autocomplete="off">
+            <input id="mediaInput" type="text" placeholder="Buscar…" maxlength="120" aria-label="Buscar un video o un podcast" />
+            <button type="submit" aria-label="Reproducir"></button>
+          </form>
+          <div id="mediaQuick">
+            <button type="button" data-q="Pon música tranquila para cocinar" data-i="musica">Música</button>
+            <button type="button" data-q="Pon el último episodio de un podcast de finanzas personales" data-i="podcast">Podcast</button>
+            <button type="button" data-q="Pon las noticias de hoy en video" data-i="noticias">Noticias</button>
+            <button type="button" data-q="Ponme un video con una receta fácil para hoy" data-i="receta">Recetas</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Lo llena la lógica compartida con el panel anterior; aquí la casa se dibuja en #cuartos -->
+    <div id="homeCard" hidden><p id="homeAviso" hidden></p><div id="homeRooms"></div></div>
+  </main>
+
+  <!-- Vista de un espacio: la foto a pantalla completa y sus controles reales -->
+  <nav id="roomsNav" aria-label="Espacios" hidden></nav>
+  <section class="room" id="room" hidden>
+    <div class="room-bg" id="roomBg"></div>
+    <aside class="room-inner" id="ficha">
+      <header class="room-head">
+        <div>
+          <h1 id="roomName"></h1>
+          <div class="room-chips" id="roomChips"></div>
+        </div>
+        <button type="button" class="b" id="btnRoomOff">Apagar todo</button>
+      </header>
+      <div class="room-scenes" id="roomScenes"></div>
+      <div class="room-tiles" id="roomTiles"></div>
+    </aside>
+  </section>
+
+  <div class="camfull" id="camFull" hidden>
+    <img id="camFullImg" alt="" />
+    <div class="camfull-name" id="camFullName"></div>
+  </div>
+
+  <section class="player" id="player" hidden>
+    <div class="player-head">
+      <img id="playerImg" alt="" hidden />
+      <div class="player-info"><b id="playerTitle"></b><small id="playerSub"></small></div>
+      <button type="button" class="b ico" id="btnPlayerClose" aria-label="Cerrar el reproductor"></button>
+    </div>
+    <div class="player-video" id="playerVideo" hidden><div id="ytFrame"></div></div>
+    <audio id="playerAudio" controls preload="none" hidden></audio>
+  </section>
+
+  <div class="alarm" id="alarm" hidden>
+    <div class="alarm-box">
+      <div class="alarm-title num" id="alarmTitle">¡Listo!</div>
+      <button type="button" class="b si" id="btnAlarmOk">Apagar</button>
+    </div>
+  </div>
+
+  <dialog id="settings">
+    <form method="dialog" class="settings-form">
+      <h2>Ajustes</h2>
+      <label>Clave del panel
+        <input type="password" id="setKey" placeholder="PANEL_PASSWORD del servidor" />
+      </label>
+      <label class="row"><input type="checkbox" id="setWake" checked /> Activar con la palabra «Jarvis»</label>
+      <label class="row"><input type="checkbox" id="setConv" checked /> Conversación continua</label>
+      <label class="row"><input type="checkbox" id="setVoice" checked /> Responder con voz</label>
+      <label><span>Velocidad de la voz · <span id="rateLabel">1.0</span></span>
+        <input type="range" id="setRate" min="0.7" max="1.4" step="0.05" value="1" />
+      </label>
+      <div id="photoRow" hidden>
+        <label>Foto de un espacio
+          <select id="photoRoom"></select>
+        </label>
+        <input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp" />
+        <p class="s" id="photoMsg"></p>
+      </div>
+      <div class="settings-actions">
+        <button type="button" id="btnReset" class="b">Nueva conversación</button>
+        <button type="submit" id="btnSaveSettings" class="b si">Guardar</button>
+      </div>
+      <p class="s" id="healthInfo"></p>
+      <p class="s"><a href="/panel.html">Abrir el panel anterior</a></p>
+    </form>
+  </dialog>
+
+  <script src="/centro/nucleo.js"></script>
+  <script src="/centro/centro.js"></script>
+  <script src="/panel.js"></script>
+</body>
+</html>

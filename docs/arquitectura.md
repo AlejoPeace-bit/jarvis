@@ -30,7 +30,7 @@ Jarvis es un solo servidor (Node y Express) organizado por capas. Ninguna capa s
 
 | Capa | Archivos | Qué hace |
 |---|---|---|
-| Interfaz | `public/` | App de conversación y panel de la tablet. No guardan claves de servicios. |
+| Interfaz | `public/` | App de conversación, panel de la tablet y centro de control (`/centro/`, la pantalla nueva; ver `docs/identidad.md`). El panel y el centro comparten la lógica de `panel.js`. No guardan claves de servicios. |
 | Cerebro conversacional | `server/agent.js`, `server/prompt.js` | Bucle de herramientas con Claude. Entiende la petición y elige una herramienta. |
 | Puerta de autorización | `server/puerta.js`, `server/acciones-casa.js` | Decide si una acción se hace, se rechaza o espera a una persona, y la anota. |
 | Gestor de dispositivos | `server/dispositivos.js` | Única entrada a Home Assistant: catálogo, estado en vivo, ejecución y comprobación. |
@@ -96,6 +96,7 @@ Tabla `acciones` en `/data/jarvis.db`: fecha, origen (`boton`, `ia`, `aprobacion
 | `POST /api/aprobaciones/:id` | Clave principal | `{ "decision": "aprobar" }` o `"cancelar"`. |
 | `GET /api/acciones` | Clave principal | Registro. Parámetros: `limite`, `desde` (milisegundos), `casa=1`. |
 | `GET /api/health` | Cualquier clave | Ahora incluye `casa` (en vivo o por consulta) y `registro` (motor de la base de datos). |
+| `GET /api/actividad?sessionId=` | Cualquier clave | Qué hace Jarvis ahora en esa conversación: `{ fase: "reposo" \| "procesando" \| "ejecutando", etiqueta }`. La pantalla lo consulta mientras espera la respuesta. La tablet solo ve sus propias conversaciones. |
 
 ## Agregar una acción nueva
 
