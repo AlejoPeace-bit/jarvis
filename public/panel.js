@@ -701,7 +701,8 @@
   $("btnAlarmOk").addEventListener("click", stopAlarm);
 
   // ---------- Conversación ----------
-  async function send(text) {
+  // `turno`: el número que dio el servidor al transcribir, para que el registro por etapas una la voz con su respuesta
+  async function send(text, turno) {
     text = (text || "").trim();
     if (!text || busy) return;
     busy = true;
@@ -710,7 +711,7 @@
     setState("thinking", "Pensando…");
     const dejarDeSeguir = seguirActividad();
     try {
-      const data = await api("/api/chat", { message: text, sessionId: store.sessionId }).finally(dejarDeSeguir);
+      const data = await api("/api/chat", { message: text, sessionId: store.sessionId, turno: typeof turno === "string" ? turno : undefined }).finally(dejarDeSeguir);
       showTranscript(text, data.reply, data.fuentes);
       const media = data.media || null;
       const after = (cortada) => {
@@ -780,38 +781,60 @@
 
   // ---------- Micrófono: grabar + Whisper en el servidor ----------
   let listening = false, mediaStream = null, recorder = null, chunks = [], vadTimer = null, discardRecording = false, pausedForListening = false;
+  // Lo que se mide de cada grabación (números, nunca audio) y, si es una prueba del diagnóstico de escucha, a quién avisar
+  let medida = null, prueba = null, reservado = false;
   const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
   const pickMime = () => ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((m) => window.MediaRecorder.isTypeSupported?.(m)) || "";
 
+  // `opts.prueba`: grabación de prueba del diagnóstico de escucha. Sigue este mismo camino (micrófono, detector
+  // de voz, grabadora), pero al terminar entrega la grabación a quien la pidió en vez de mandársela a Jarvis.
   async function startListening(opts = {}) {
-    if (listening || busy) return;
+    const noSePudo = (error) => opts.prueba?.alTerminar?.({ error });
+    if (listening || busy) return noSePudo("ocupado");
+    const activado = performance.now();
     followUp = Boolean(opts.followUp);
-    if (DEMO) { setState("", "En la demostración Jarvis no escucha. Abre el panel sin “?demo” para hablarle"); return; }
-    if (!canRecord) { setState("error", "Este navegador no deja usar el micrófono"); return; }
-    if (!serverVoice) { setState("error", "Falta la voz del servidor (GROQ_API_KEY)"); return; }
+    if (DEMO) { setState("", "En la demostración Jarvis no escucha. Abre el panel sin “?demo” para hablarle"); return noSePudo("sin_microfono"); }
+    if (!canRecord) { setState("error", "Este navegador no deja usar el micrófono"); return noSePudo("sin_microfono"); }
+    if (!serverVoice && !opts.prueba) { setState("error", "Falta la voz del servidor (GROQ_API_KEY)"); return; }
     callar({ avisar: false }); // si Jarvis estaba hablando, se calla de verdad: no sigue con la frase siguiente
     if (player.isPlaying()) { player.pause(); pausedForListening = true; }
     wakePause();
     try {
-      await abrirMicrofono();
+      await abrirMicrofono(opts.prueba?.perfil);
     } catch {
       opts.grabacion?.descartar();
-      setState("error", "Sin permiso de micrófono"); wakeResume(); return;
+      setState("error", "Sin permiso de micrófono"); wakeResume(); return noSePudo("permiso");
     }
     // Si interrumpieron a Jarvis hablándole, la grabación ya venía corriendo desde el primer sonido: se sigue con ella
     const previa = opts.grabacion?.recorder.state === "recording" ? opts.grabacion : null;
     const g = previa || nuevaGrabacion();
-    if (!g) { setState("error", "Este navegador no deja usar el micrófono"); wakeResume(); return; }
+    if (!g) { setState("error", "Este navegador no deja usar el micrófono"); wakeResume(); return noSePudo("sin_microfono"); }
     recorder = g.recorder; chunks = g.chunks; discardRecording = false;
     recorder.onstop = onRecordingStop;
     listening = true;
+    prueba = opts.prueba || null;
+    medida = { activado, grabacion: g, seguimiento: followUp, sumaVoz: 0, nVoz: 0, niveles: [], pico: 0, duraMs: 0, colaMs: null, corte: "" };
     $("btnMic").setAttribute("aria-pressed", "true");
-    setState("listening", followUp ? "Te sigo escuchando…" : "Te escucho…");
+    setState("listening", prueba ? "Prueba de escucha…" : followUp ? "Te sigo escuchando…" : "Te escucho…");
     startVad(Boolean(previa));
   }
-  async function abrirMicrofono() {
-    if (!mediaStream) mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  // Qué filtros del aparato se le piden al micrófono. Jarvis escucha siempre con «todos», como hasta ahora; los
+  // otros perfiles solo los usa el diagnóstico de escucha para comparar, y al cerrarlo se vuelve al de siempre.
+  const PERFILES = {
+    todos: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    sin_ruido: { echoCancellation: true, noiseSuppression: false, autoGainControl: true },
+    ninguno: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  };
+  let perfilAbierto = "";
+  async function abrirMicrofono(perfil = "todos") {
+    if (!PERFILES[perfil]) perfil = "todos";
+    if (mediaStream && perfilAbierto !== perfil) cerrarMicrofono();
+    if (!mediaStream) { mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { ...PERFILES[perfil], channelCount: 1 } }); perfilAbierto = perfil; }
     return mediaStream;
+  }
+  function cerrarMicrofono() {
+    try { mediaStream?.getTracks().forEach((t) => t.stop()); } catch {}
+    mediaStream = null; perfilAbierto = "";
   }
   // Empieza a grabar el micrófono. Devuelve la grabadora, lo grabado y cómo descartarlo.
   function nuevaGrabacion() {
@@ -821,14 +844,39 @@
       const r = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
       const partes = [];
       r.ondataavailable = (e) => { if (e.data?.size) partes.push(e.data); };
+      const g = { recorder: r, chunks: partes, inicio: 0, descartar() { r.onstop = null; try { if (r.state !== "inactive") r.stop(); } catch {} } };
+      r.addEventListener("start", () => { g.inicio = performance.now(); }); // el momento en que de verdad empieza a grabar
       r.start(250);
-      return { recorder: r, chunks: partes, descartar() { r.onstop = null; try { if (r.state !== "inactive") r.stop(); } catch {} } };
+      return g;
     } catch { return null; }
+  }
+  // Lee del medidor el volumen de los últimos 43 ms (RMS) y su pico, entre 0 y 1
+  function leerNivel(analyser, data) {
+    if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(data);
+    else { const b = new Uint8Array(data.length); analyser.getByteTimeDomainData(b); for (let i = 0; i < b.length; i++) data[i] = (b[i] - 128) / 128; }
+    let sum = 0, pico = 0;
+    for (let i = 0; i < data.length; i++) { const v = data[i]; sum += v * v; if (v > pico) pico = v; else if (-v > pico) pico = -v; }
+    return { rms: Math.sqrt(sum / data.length), pico };
+  }
+  // Detector de voz: 20 veces por segundo decide si lo que entra es voz o ruido del lugar. Lo usan la escucha de
+  // siempre y el diagnóstico de escucha, para que los dos midan exactamente lo mismo.
+  function crearDetector() {
+    let floor = 0.02, smooth = 0, voiceMs = 0;
+    return (rms) => {
+      // El umbral se adapta al ruido del lugar: en silencio capta voz baja o lejana,
+      // con televisor o ventilador no se queda grabando para siempre.
+      smooth = smooth ? smooth * 0.7 + rms * 0.3 : rms;
+      floor = Math.min(smooth, floor * 1.002 + 0.00001);
+      const umbral = Math.min(0.09, Math.max(0.01, floor * 3));
+      const sobre = rms > umbral;
+      if (sobre) voiceMs += 50; else voiceMs = Math.max(0, voiceMs - 25);
+      return { umbral, piso: floor, sobre, voz: sobre && voiceMs >= 150 }; // voz: lleva 150 ms seguidos sobre el umbral
+    };
   }
   // yaHabla: quien interrumpió ya estaba hablando, así que no se espera a oír el comienzo
   function startVad(yaHabla = false) {
-    const started = Date.now();
-    let heardVoice = yaHabla, lastVoice = Date.now(), voiceMs = 0, floor = 0.02, smooth = 0;
+    const started = Date.now(), detector = crearDetector(), m = medida;
+    let heardVoice = yaHabla, lastVoice = Date.now();
     let analyser = null, data = null;
     try {
       contextoDeAudio().resume?.();
@@ -843,48 +891,77 @@
     vadTimer = setInterval(() => {
       const now = Date.now();
       if (analyser) {
-        if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(data);
-        else { const b = new Uint8Array(data.length); analyser.getByteTimeDomainData(b); for (let i = 0; i < b.length; i++) data[i] = (b[i] - 128) / 128; }
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-        const rms = Math.sqrt(sum / data.length);
+        const { rms, pico } = leerNivel(analyser, data);
         avisar("voz", { nivel: Math.min(1, rms / 0.12) }); // volumen real, para que el núcleo se mueva con la voz
-        // El umbral se adapta al ruido del lugar: en silencio capta voz baja o lejana,
-        // con televisor o ventilador no se queda grabando para siempre.
-        smooth = smooth ? smooth * 0.7 + rms * 0.3 : rms;
-        floor = Math.min(smooth, floor * 1.002 + 0.00001);
-        const umbral = Math.min(0.09, Math.max(0.01, floor * 3));
-        if (rms > umbral) { voiceMs += 50; if (voiceMs >= 150) { heardVoice = true; lastVoice = now; } }
-        else voiceMs = Math.max(0, voiceMs - 25);
+        const d = detector(rms);
+        if (d.voz) { heardVoice = true; lastVoice = now; }
+        // Medidas de esta grabación para el diagnóstico de escucha
+        if (d.sobre) { m.sumaVoz += rms * rms; m.nVoz++; }
+        m.niveles.push(rms);
+        if (pico > m.pico) m.pico = pico;
+        m.duraMs = now - started; m.colaMs = heardVoice ? now - lastVoice : null;
+        prueba?.alNivel?.({ rms, pico, ...d, oida: heardVoice });
         // Pausa para terminar: 1,8 s (da tiempo de pensar a mitad de frase)
-        if (heardVoice && now - lastVoice > 1800) return stopRecording();
-        if (!heardVoice && now - started > (followUp ? 6000 : 7000)) { discardRecording = true; return stopRecording(); }
+        if (heardVoice && now - lastVoice > 1800) return stopRecording("silencio");
+        if (!heardVoice && now - started > (followUp ? 6000 : 7000)) { discardRecording = true; return stopRecording("sin_voz"); }
       } else if (now - started > 10000) {
-        return stopRecording(); // sin medidor de volumen: corta a los 10 s
+        m.duraMs = now - started;
+        return stopRecording("sin_medidor"); // sin medidor de volumen: corta a los 10 s
       }
-      if (now - started > 45000) stopRecording();
+      if (now - started > 45000) stopRecording("tope");
     }, 50);
   }
-  function stopRecording() {
+  // `corte`: por qué terminó la grabación. Sin motivo, la cortó quien tocó el botón.
+  function stopRecording(corte = "toque") {
     clearInterval(vadTimer); vadTimer = null;
+    if (medida && !medida.corte) medida.corte = corte;
     if (recorder && recorder.state !== "inactive") recorder.stop();
+  }
+  // Lo que se midió de la grabación, en números: volumen de la voz y del lugar (dBFS), tiempos, por qué se cortó
+  // y qué filtros concedió el aparato. Viaja con el audio para el registro por etapas; no lleva audio ni texto.
+  const enDb = (v) => (v > 0 ? Math.max(-100, Math.min(0, Math.round(200 * Math.log10(v)) / 10)) : undefined);
+  function resumenDeCaptura() {
+    const m = medida;
+    if (!m) return {};
+    let aj = {};
+    try { aj = mediaStream?.getAudioTracks?.()[0]?.getSettings?.() || {}; } catch {}
+    const siNo = (v) => (v === undefined ? undefined : v !== false);
+    // Ruido del lugar: el volumen del quinto más callado de la grabación (las pausas y la espera final)
+    const orden = [...m.niveles].sort((a, b) => a - b), piso = orden.length ? Math.max(orden[Math.floor(orden.length * 0.2)], 0.00001) : 0;
+    return {
+      nivel: m.nVoz ? enDb(Math.sqrt(m.sumaVoz / m.nVoz)) : undefined, pico: enDb(m.pico), ruido: enDb(piso),
+      vozMs: m.nVoz * 50, duraMs: m.duraMs, colaMs: m.colaMs ?? undefined,
+      arranqueMs: m.grabacion.inicio ? Math.max(0, Math.round(m.grabacion.inicio - m.activado)) : undefined,
+      corte: m.corte || undefined, seguimiento: m.seguimiento, hz: aj.sampleRate, canales: aj.channelCount,
+      filtros: { eco: siNo(aj.echoCancellation), ruido: siNo(aj.noiseSuppression), ganancia: siNo(aj.autoGainControl) },
+    };
   }
   async function onRecordingStop() {
     listening = false;
     $("btnMic").setAttribute("aria-pressed", "false");
     const type = recorder?.mimeType || chunks[0]?.type || "audio/webm";
     const blob = new Blob(chunks, { type }); chunks = [];
+    const captura = resumenDeCaptura();
+    if (prueba) {
+      // Prueba del diagnóstico de escucha: la grabación va a quien la pidió; Jarvis no la transcribe ni la responde
+      const p = prueba; prueba = null;
+      const vacia = discardRecording || blob.size < 1500;
+      if (pausedForListening) { pausedForListening = false; player.resume(); }
+      afterTurn();
+      p.alTerminar?.({ blob: vacia ? null : blob, tipo: type, captura });
+      return;
+    }
     if (discardRecording || blob.size < 1500) { if (!followUp) setState("", "No te escuché"); if (pausedForListening) { pausedForListening = false; player.resume(); } afterTurn(); return; }
     setState("thinking", "Transcribiendo…");
     try {
-      const res = await fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": type.split(";")[0], Authorization: "Bearer " + store.key }, body: blob });
+      const res = await fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": type.split(";")[0], Authorization: "Bearer " + store.key, "X-Captura": JSON.stringify(captura) }, body: blob });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
       const text = (data.text || "").trim().replace(/^(oye |hey |ok )?jarvis[,.!]?\s*/i, "");
       if (!text) { if (!followUp) setState("", "No te escuché"); if (pausedForListening) { pausedForListening = false; player.resume(); } afterTurn(); return; }
       // Despedidas cortas cierran la conversación: Jarvis responde y no sigue escuchando
       if (text.split(/\s+/).length <= 6 && /(^|\b)(gracias|eso es todo|nada m[aá]s|hasta luego|chao|adi[oó]s|buenas noches)\b/i.test(text)) endConv = true;
-      send(text);
+      send(text, data.turno);
     } catch (err) {
       setState("error", "No pude transcribir: " + err.message);
       setTimeout(afterTurn, 2500);
@@ -929,10 +1006,55 @@
     try { await window.WebVoiceProcessor.WebVoiceProcessor.unsubscribe(wakeWorker); } catch {}
   }
   async function wakeResume() {
-    if (!wakeActive || !wakePaused) return;
+    if (!wakeActive || !wakePaused || reservado) return; // con el diagnóstico de escucha abierto no se activa sola
     wakePaused = false;
     try { await window.WebVoiceProcessor.WebVoiceProcessor.subscribe(wakeWorker); } catch {}
   }
+  // ---------- Diagnóstico de escucha (la ventana vive en /centro/escucha.js) ----------
+  // Medidor en vivo: abre el micrófono y avisa del nivel 20 veces por segundo, sin grabar nada. Devuelve cómo pararlo.
+  async function medirMicrofono(perfil, alNivel) {
+    const stream = await abrirMicrofono(perfil);
+    const ctx = contextoDeAudio();
+    if (!ctx) throw new Error("Este navegador no deja medir el sonido");
+    ctx.resume?.();
+    const fuente = ctx.createMediaStreamSource(stream), medidor = ctx.createAnalyser();
+    medidor.fftSize = 2048;
+    fuente.connect(medidor);
+    const datos = new Float32Array(medidor.fftSize), detector = crearDetector();
+    const reloj = setInterval(() => { const n = leerNivel(medidor, datos); alNivel({ ...n, ...detector(n.rms) }); }, 50);
+    return () => { clearInterval(reloj); try { fuente.disconnect(); } catch {} };
+  }
+  const escucha = {
+    perfiles: Object.keys(PERFILES),
+    get disponible() { return canRecord && !DEMO; },
+    get motor() { return serverVoice; }, // ¿el servidor tiene con qué transcribir?
+    get ocupado() { return listening || busy; },
+    get activacion() { return wakeActive; }, // ¿está encendida la palabra «Jarvis»?
+    get clave() { return store.key; },
+    // Qué micrófono está abierto y qué le concedió el aparato (el nombre se muestra en pantalla y no sale de ella)
+    get microfono() {
+      try {
+        const pista = mediaStream?.getAudioTracks?.()[0];
+        if (!pista) return null;
+        const aj = pista.getSettings?.() || {}, siNo = (v) => (v === undefined ? undefined : v !== false);
+        return { nombre: pista.label || "", hz: aj.sampleRate, canales: aj.channelCount, filtros: { eco: siNo(aj.echoCancellation), ruido: siNo(aj.noiseSuppression), ganancia: siNo(aj.autoGainControl) } };
+      } catch { return null; }
+    },
+    medir: medirMicrofono,
+    // Grabación de prueba por el mismo camino de siempre: { perfil, alNivel(medida), alTerminar({ blob, tipo, captura } | { error }) }
+    probar: (o) => { unlockAudio(); return startListening({ prueba: o }); },
+    parar: () => { if (listening) stopRecording(); },
+    // Mientras la ventana está abierta la palabra de activación queda en pausa, para que una frase de prueba no se
+    // ejecute como orden. Al cerrarla vuelve, y el micrófono regresa a sus filtros de siempre.
+    reservar(si) {
+      reservado = Boolean(si);
+      if (reservado) { wakePause(); return; }
+      if (perfilAbierto && perfilAbierto !== "todos" && !listening) cerrarMicrofono();
+      if (!listening && !busy) wakeResume();
+    },
+  };
+  $("btnEscucha")?.addEventListener("click", () => window.JarvisEscucha?.abrir(escucha));
+
   function beepShort() {
     try {
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
@@ -1068,6 +1190,7 @@
     sondear: pollCasa, // vuelve a preguntar cómo está la casa
     hablar() { unlockAudio(); listening ? stopRecording() : startListening(); },
     voz, // la identidad de voz: hablar, callar y abrir su sección de Ajustes
+    escucha, // lo que usa el diagnóstico de escucha: medir el micrófono y hacer grabaciones de prueba
   };
 
   if (!store.key && !DEMO) dlg.showModal();

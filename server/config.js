@@ -84,6 +84,8 @@ export const config = {
     model: env.STT_MODEL || "",
     // Nombres propios que usas seguido (personas, obras, clientes), en una frase o separados por comas
     vocab: env.STT_VOCAB || "",
+    // Solo para pruebas: otra dirección para el servicio de transcripción
+    url: (env.STT_URL || "").replace(/\/$/, ""),
   },
 
   // Clima (Open-Meteo, sin clave). Por defecto Villavicencio.
