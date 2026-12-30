@@ -35,6 +35,7 @@ Jarvis es un solo servidor (Node y Express) organizado por capas. Ninguna capa s
 | Puerta de autorización | `server/puerta.js`, `server/acciones-casa.js` | Decide si una acción se hace, se rechaza o espera a una persona, y la anota. |
 | Gestor de dispositivos | `server/dispositivos.js` | Única entrada a Home Assistant: catálogo, estado en vivo, ejecución y comprobación. |
 | Servicios externos | `server/tools/`, `server/google.js`, `server/telegram.js`, `server/stt.js` | Agenda, correo, n8n, Notion, clima, voz a texto. |
+| Voz de Jarvis | `server/voz/` (`index.js` es la capa de voz; `azure.js`, `google.js` y `elevenlabs.js`, un adaptador por servicio; `consumo.js`, la cuenta interna), `public/centro/voz.js` | Voz natural generada en el servidor, independiente del proveedor: biblioteca unificada de voces, respaldo automático entre servicios y, al final, la voz del aparato; límites internos y consumo; sección «Identidad de voz Jarvis». El cerebro conversacional entrega texto y no sabe qué servicio lo dice. Ver `docs/voz.md`. |
 | Base de datos | `server/registro.js` | SQLite incluido en Node (`/data/jarvis.db`). Hoy guarda el registro de acciones. |
 | Seguridad y acceso | `server/index.js`, `server/intentos.js` | Claves y roles, freno a claves erradas, límite de peticiones. |
 
@@ -97,6 +98,7 @@ Tabla `acciones` en `/data/jarvis.db`: fecha, origen (`boton`, `ia`, `aprobacion
 | `GET /api/acciones` | Clave principal | Registro. Parámetros: `limite`, `desde` (milisegundos), `casa=1`. |
 | `GET /api/health` | Cualquier clave | Ahora incluye `casa` (en vivo o por consulta) y `registro` (motor de la base de datos). |
 | `GET /api/actividad?sessionId=` | Cualquier clave | Qué hace Jarvis ahora en esa conversación: `{ fase: "reposo" \| "procesando" \| "ejecutando", etiqueta }`. La pantalla lo consulta mientras espera la respuesta. La tablet solo ve sus propias conversaciones. |
+| `GET /api/voz`, `POST /api/voz/ajustes`, `POST /api/voz/probar`, `POST /api/voz/hablar` | Cualquier clave; el servicio de respaldo y los límites de consumo, solo la clave principal | Estado de cada servicio de voz, biblioteca de voces, guardar la voz elegida, probar la conexión de un servicio y convertir un texto en audio. Detalle en `docs/voz.md`. |
 
 ## Agregar una acción nueva
 

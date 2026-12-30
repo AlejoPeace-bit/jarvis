@@ -103,3 +103,6 @@ export function purgar(ahora = Date.now()) {
 }
 
 export const estadoRegistro = () => ({ motor: db ? "sqlite" : "memoria", dias: DIAS_GUARDADOS });
+
+/** La base de datos, para los módulos que guardan allí sus propias tablas (el consumo de la voz). Null si no hay SQLite. */
+export const baseDeDatos = () => db;

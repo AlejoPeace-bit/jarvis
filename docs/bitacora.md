@@ -2,6 +2,119 @@
 
 Cada fase deja aquí qué se hizo, qué archivos cambiaron, qué se decidió, cómo se probó y qué queda pendiente.
 
+## Voz con varios proveedores (diciembre de 2026)
+
+Encargo: que la voz de Jarvis no dependa de un solo proveedor. Una capa de voz independiente con un adaptador por servicio (Azure, Google y, opcional, ElevenLabs), biblioteca unificada de voces, elección de proveedor desde Ajustes, respaldo automático, panel de consumo con límites internos, claves solo en el servidor y pruebas que distingan lo simulado de lo real. Antes de cambiar nada se revisó lo ya construido en la entrega anterior. Guía completa en `docs/voz.md`.
+
+### Qué se conservó y qué cambió
+
+Se conservó sin tocar su comportamiento: el motor de voz de la pantalla (trozos, turnos, interrupción, voz del aparato), la memoria de audio, el guardado en `/data/voz.json`, las rutas existentes y la sección de Ajustes. Lo que faltaba frente al encargo:
+
+- Los tres servicios vivían en un solo archivo. Ahora hay **una capa** (`server/voz/index.js`) y **un adaptador por servicio** con un contrato común (`server/voz/comun.js`). Sumar un servicio es escribir un archivo.
+- La lista solo traía voces masculinas y no decía nada del plan. Ahora es una **biblioteca unificada**: proveedor, idioma, país o acento, género, naturalidad, disponibilidad, compatibilidad con el plan y los ajustes que cada voz admite de verdad.
+- **El orden cambió**: la naturalidad manda sobre el acento. Antes una voz colombiana de calidad iba primero; ahora una colombiana no pasa por delante de otra claramente más natural, y se señala aparte para compararla de oído. No se recomienda por defecto una voz cuyo encaje en el plan gratuito esté en duda.
+- Si el servicio fallaba, hablaba la voz del aparato. Ahora hay **respaldo entre servicios**: principal, servicio de respaldo autorizado y, al final, la voz del aparato. Un solo audio por trozo, sin repetir lo que ya sonó.
+- El tope era uno solo, diario y global. Ahora hay **límites internos diario y mensual por servicio** y una **cuenta de consumo** guardada en la base de datos.
+- La ventana de Ajustes ganó tres pestañas: **Voz**, **Proveedores** (estado de conexión y prueba real paso a paso) y **Consumo**.
+
+### Archivos
+
+Nuevos: `server/voz/comun.js`, `server/voz/azure.js`, `server/voz/google.js`, `server/voz/elevenlabs.js`, `server/voz/consumo.js`.
+Movido y reescrito: `server/voz.js` pasa a `server/voz/index.js`.
+Cambian: `server/index.js` (ruta nueva `POST /api/voz/probar`; el rol viaja a la capa de voz; cabeceras `X-Voz-Respaldo` y `X-Voz-Aviso`; limpieza diaria del consumo), `server/config.js` (`VOZ_LIMITE_DIARIO` pasa a ser opcional), `server/registro.js` (expone la base de datos para la tabla `voz_uso`), `public/centro/voz.js` y `voz.css` (ventana con pestañas, filtros, avisos de respaldo), `test/voz.test.js`, `test/ayudas/voz-falsa.js`, `.env.example`, `README.md`, `docs/voz.md`, `docs/arquitectura.md`.
+
+### Decisiones
+
+- **El respaldo hay que autorizarlo.** Que un servicio tenga su clave puesta no lo convierte en respaldo: se elige en Ajustes con la clave principal. Así ningún servicio que pueda cobrar entra a hablar sin permiso. De fábrica no hay respaldo.
+- **El respaldo y los límites solo los cambia la clave principal.** La tablet puede elegir voz y ajustes, probar la conexión y ver el consumo.
+- **Límites de fábrica por debajo de la cuota gratuita de cada servicio** (Azure 15.000 al día y 450.000 al mes; Google 30.000 y 900.000; ElevenLabs 2.000 y 9.000). Son de Jarvis y no reemplazan los del proveedor; la ventana lo dice.
+- **Al servicio que falla no se le insiste**: queda en pausa uno o diez minutos según el motivo, para que las frases siguientes no vuelvan a esperarlo. Con respaldo, al principal se le esperan 4,5 s y no 12.
+- **Una muestra nunca se sustituye por otra voz**: si se pide oír una voz y falla, se dice por qué.
+- **Las voces HD de Azure** no admiten velocidad ni tono y no figuran en la cuota gratuita: se muestran con «Plan por confirmar», sin controles, y no se recomiendan por defecto.
+- **Streaming**: la respuesta ya se genera y suena por fragmentos. Recibir cada trozo en flujo continuo se evaluó y se dejó fuera: pediría un reproductor distinto por servicio, un corte dejaría una palabra a medias y el respaldo no podría retomar limpio, a cambio de una ganancia pequeña. El punto para añadirlo quedó aislado en cada adaptador.
+- **No se activó ningún servicio de pago ni se conectó ninguna clave.** Las condiciones comerciales se revisaron en las páginas oficiales el 30 de diciembre de 2026 y están en `docs/voz.md`.
+
+### Pruebas
+
+Simuladas, con los tres servicios imitados:
+
+- Pruebas automáticas: 73 (50 anteriores y 23 en `test/voz.test.js`), en Node 22 y 24.
+- En navegador con **audio real** y dos servicios simulados, en `/centro/` y `/panel.html`: 92 comprobaciones, todas bien. Sin respaldo autorizado no se llama a nadie más; el principal cae a mitad de respuesta y el respaldo sigue desde el trozo justo, en orden y sin repetir; principal caído desde antes; principal colgado; los dos caídos (lo que falta lo dice la voz del aparato); límite interno; filtros, muestras, guardar, volver a abrir, restaurar; estado de conexión y «Probar conexión» con un servicio sano, uno caído y uno que vuelve; consumo y límites con la clave de la tablet y con la principal; las tres pestañas en 1280×800, 800×1280 y 390×844; sin errores de consola.
+- Los ensayos de la entrega anterior, repetidos sobre el código nuevo: 99 con audio real y un solo servicio, 51 con la voz del aparato y 49 de los estados del núcleo, todos bien.
+- Medido: con el principal caído y respaldo autorizado, la voz empezó entre 0,2 y 0,3 s después de la respuesta de la IA; con el principal colgado, a los 4,7 s la primera vez y a los 0,2 s en la respuesta siguiente.
+
+Con servicios reales:
+
+- Con claves inventadas y pasando por el propio código de Jarvis, se llamó a los tres servicios de verdad. Los tres respondieron y rechazaron la clave, cada uno a su manera: Azure con 401 sin cuerpo, Google con 400 (`API_KEY_INVALID`), ElevenLabs con 400 (`invalid_api_key`). La prueba de conexión lo informa bien en los tres: conexión correcta, clave rechazada.
+- **Nada más se ha probado con servicios reales**: ni autenticación con una clave válida, ni la lista de voces, ni la generación de audio, ni la tablet. La integración no se da por terminada.
+
+### Errores encontrados y corregidos en el camino
+
+- Con la respuesta real de Google a una clave inválida, Jarvis habría dicho «el servicio falló» en vez de «clave rechazada». Corregido, y el servicio simulado ahora responde igual que el real.
+- A las voces HD de Azure se les mandaba velocidad y tono, que no admiten.
+- La prueba de conexión daba por bueno un audio que ya estaba en memoria, aunque el servicio estuviera caído. Ahora siempre lo genera de nuevo.
+- Cambiar el límite mensual de un servicio borraba su límite diario guardado.
+- Una muestra que fallaba dejaba en pausa al servicio entero.
+- En pantallas angostas el control de velocidad se salía dos puntos de su columna, y el campo del límite mensual no dejaba ver la cifra completa.
+
+### Pendiente
+
+- **Conectar los servicios y probarlos de verdad**: las claves las crea y las pega el dueño de la casa. Después, «Probar conexión» en cada servicio desde la tablet, que comprueba conexión, clave, voces, audio y que suene en ese aparato.
+- Oír las voces reales y elegir; medir la espera real; probar el respaldo entre dos servicios reales.
+- Confirmar si el plan gratuito de Azure sirve las voces HD, y el precio por carácter del plan Standard de Azure, que la página oficial no mostró.
+- La app del celular sigue con la voz del aparato.
+
+## Identidad de voz de Jarvis (diciembre de 2026)
+
+Encargo: una identidad vocal propia. Voz masculina adulta, natural y serena; español latinoamericano, colombiana si hay una de calidad; conversacional; sin repeticiones ni reinicios; que se pueda interrumpir hablándole; sin esperas innecesarias; y una sección en Ajustes para escuchar, elegir, ajustar, guardar y recuperar la voz. Guía completa en `docs/voz.md`.
+
+### Qué entrega
+
+- **Voz natural generada en el servidor** (`server/voz.js`), con Azure Speech, Google Cloud Text-to-Speech o ElevenLabs, el que esté conectado. Las claves viven solo en variables de entorno; la pantalla pide audio. Sin ninguna clave todo sigue como antes, con la voz del aparato.
+- **Un solo motor de voz en la pantalla** (`public/centro/voz.js`) para el centro de control y el panel anterior. El motor que estaba en `public/panel.js` (`speak`, `callar`, `enFrases`) se mudó allí sin cambiar su comportamiento. La respuesta se pide por trozos: el primero corto para arrancar pronto, tres por delante mientras suena uno. Si la voz natural falla o tarda, lo que falta lo dice la voz del aparato.
+- **Sección «Identidad de voz Jarvis» en Ajustes**: muestras, elección, velocidad y los demás ajustes que cada voz admite de verdad, guardar y recuperar. La voz natural se guarda en el servidor (`/data/voz.json`): es la misma en todas las pantallas y sobrevive a reinicios y despliegues.
+- **Orden de las voces**: colombiana primero solo si es de calidad; después manda la calidad y, a igual calidad, el acento. Nunca gana una voz floja por ser latina.
+- **Interrumpir hablándole**, opcional por aparato y desactivada de fábrica. Al activarla, Jarvis mide cómo se oye a sí mismo por el micrófono de ese aparato para no interrumpirse solo. La grabación arranca con el primer sonido.
+- El núcleo del centro de control late con el volumen real de la voz natural.
+
+### Archivos
+
+Nuevos: `server/voz.js`, `public/centro/voz.js`, `public/centro/voz.css`, `docs/voz.md`, `test/voz.test.js`, `test/ayudas/voz-falsa.js`.
+Cambian: `server/index.js` (rutas `/api/voz`, `/api/voz/ajustes`, `/api/voz/hablar`; `vozNatural` en `/api/health`), `server/config.js`, `public/panel.js`, `public/panel.html`, `public/panel.css`, `public/centro/index.html`, `public/centro/centro.css`, `public/centro/nucleo.js`, `.env.example`, `README.md`, `docs/arquitectura.md`.
+
+### Decisiones
+
+- **Servicios**: se integraron los tres que aceptan una clave sencilla y tienen voces masculinas en español. Azure es el único con voz colombiana nativa y tiene nivel gratuito; Google Chirp 3 HD suena más natural pero solo trae español de Estados Unidos y de España; ElevenLabs es el más natural y es de pago pasado un cupo de prueba. Gemini-TTS no se integró (español latino en vista previa, sin capa gratuita, otra credencial, modelos que se retiran en 2027) y OpenAI se descartó (sus modelos de voz se apagan en enero de 2027). La comparación está en `docs/voz.md`.
+- **No se elige un servicio por el usuario**: con varios conectados, las voces de todos aparecen juntas para compararlas de oído en la tablet. La recomendada es solo el punto de partida.
+- **Respuesta por trozos y no audio en un solo archivo**: así la voz arranca con la primera frase. Los trozos siguientes agrupan varias frases para que la entonación no suene cortada.
+- **Sin dependencias nuevas**: las peticiones a los servicios usan `fetch` y la reproducción usa el audio del navegador.
+- **Tope diario de caracteres** (`VOZ_LIMITE_DIARIO`, 15.000 por defecto) para que un descuido no se vuelva una cuenta.
+- **La interrupción por voz viene desactivada**: en un lugar con televisor o conversación, cualquier voz cortaría a Jarvis, y eso se parecería a la falla que se acababa de corregir.
+- **La muestra no dice «Jarvis»**, para que no se despierte a sí mismo.
+
+### Pruebas
+
+- Pruebas automáticas: 66 (50 anteriores y 16 nuevas en `test/voz.test.js`), en Node 22 y 24.
+- En navegador, con la voz del aparato simulada, en `/centro/` y `/panel.html`: 51 comprobaciones (las de la entrega anterior, ahora sobre la sección nueva).
+- En navegador, con **audio real**: un servicio de voz simulado entrega MP3 de verdad (un tono distinto por trozo y por voz), el servidor de Jarvis los pide y el navegador los decodifica y los reproduce, mientras un medidor en la salida de audio registra qué suena y cuándo. 99 comprobaciones en las dos pantallas, todas bien: orden y unicidad de los trozos, que cada uno suene entero, pausas, arranque, repetición sin volver a gastar, interrupción al toque, reemplazo por una respuesta nueva, caída del servicio a mitad de respuesta, muestras con la voz y los ajustes elegidos, guardado y recuperación, interrupción hablando, eco propio, ruidos cortos y tamaño de la ventana.
+- Medido en ese ensayo: la voz empezó a sonar entre 0,2 y 0,4 s después de la respuesta de la IA con un servicio que tarda 140 ms por trozo; menos de 0,1 s con audio ya generado; Jarvis se calló unos 0,3 s después de que le hablaron encima.
+
+### Errores encontrados y corregidos en el camino
+
+- Al abrir la ventana se borraba el aviso de que la voz natural había fallado. Ahora se conserva hasta que la voz natural vuelve a sonar.
+- Solo se pedía el trozo siguiente al terminar el anterior. Ahora, mientras suena uno, los tres siguientes ya vienen en camino.
+- Al quitar un emoji quedaba su marca invisible y un espacio antes del punto. Ahora el texto queda limpio.
+- En el panel anterior un botón oculto seguía viéndose.
+
+### Pendiente
+
+- **Conectar un servicio de voz**: las claves las crea y las pega el dueño de la casa (pasos en `docs/voz.md`). Hasta entonces Jarvis habla con la voz del aparato y la sección lo dice.
+- **No probado con un servicio real ni en la tablet.** Falta oír las voces reales, confirmar que la tablet reproduce el audio y medir la espera real. El sistema de voz no se da por terminado hasta esa comprobación.
+- En el nivel gratuito de Azure las voces HD pueden no estar incluidas; si una no suena, la ventana lo dice y suena la del aparato.
+- La interrupción por voz depende del micrófono y del parlante de cada aparato: hay que probarla en la tablet, en su sitio.
+- La app del celular sigue con la voz del aparato; adoptar la voz natural es el paso siguiente.
+- Privacidad: lo que Jarvis dice en voz alta viaja como texto al servicio de voz que se conecte.
+
 ## Voz y conversación de la tablet (diciembre de 2026)
 
 Tras probar la pantalla nueva en la tablet se reportó que las respuestas se reiniciaban o se corregían al comenzar («se está corrigiendo de una información sin verificar cada vez que le pregunto algo nuevo») y que la voz no sonaba latina.
@@ -30,7 +143,7 @@ No se pudo oír la tablet ni reproducir con el modelo real, así que se cerraron
 
 - **Confirmar en la tablet** que las respuestas ya no se reinician. Si vuelve a pasar, anotar la frase exacta que dice Jarvis.
 - No se sabe qué voces tiene instaladas la tablet; se ve al abrir Ajustes.
-- La voz sigue siendo la del aparato hasta que exista la voz natural generada en el servidor.
+- La voz natural generada en el servidor llegó en la entrega siguiente: ver «Identidad de voz de Jarvis».
 
 ## Fase 2. Identidad visual (diciembre de 2026)
 

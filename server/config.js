@@ -38,6 +38,20 @@ export const config = {
   // La tablet es de toda la casa: su conversación se olvida tras estos minutos sin hablarle (0 = nunca)
   panelConversacionMin: Number(env.PANEL_CONVERSACION_MIN ?? 30) || 0,
 
+  // Voz natural de Jarvis: se enciende con la clave de al menos un servicio. Sin ninguna, habla el aparato.
+  voz: {
+    azureKey: env.AZURE_SPEECH_KEY || "",
+    azureRegion: (env.AZURE_SPEECH_REGION || "").toLowerCase().replace(/[^a-z0-9]/g, ""),
+    googleKey: env.GOOGLE_TTS_KEY || "",
+    elevenKey: env.ELEVENLABS_API_KEY || "",
+    elevenModelo: env.ELEVENLABS_MODEL || "eleven_v4_turbo",
+    // Límite interno de caracteres por día para cada servicio (0 = sin límite). Vacío: el de fábrica de cada uno
+    // (Azure 15.000, Google 30.000, ElevenLabs 2.000). Lo que se guarde en Ajustes con la clave principal manda sobre esto.
+    limiteDiario: (() => { const t = (env.VOZ_LIMITE_DIARIO || "").trim(); const n = Number(t); return t && Number.isFinite(n) && n >= 0 ? Math.round(n) : null; })(),
+    // Solo para pruebas: otra dirección para cada servicio
+    azureUrl: env.AZURE_SPEECH_URL || "", googleUrl: env.GOOGLE_TTS_URL || "", elevenUrl: env.ELEVENLABS_URL || "",
+  },
+
   // Búsqueda en internet (la hace Anthropic; unos 10 USD por cada 1000 búsquedas). WEB_SEARCH=off la apaga.
   webSearch: !/^(off|0|false|no)$/i.test(env.WEB_SEARCH || ""),
   // País para afinar la búsqueda (dos letras). El servicio no admite todos; "CO" lo rechaza, por eso va vacío:

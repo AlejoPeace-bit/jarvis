@@ -20,10 +20,6 @@
     set wakeOn(v) { localStorage.setItem("panel_wake", v ? "1" : "0"); },
     get convOn() { return localStorage.getItem("panel_conv") !== "0"; },
     set convOn(v) { localStorage.setItem("panel_conv", v ? "1" : "0"); },
-    get rate() { return Number(localStorage.getItem("panel_rate") || 1); },
-    set rate(v) { localStorage.setItem("panel_rate", String(v)); },
-    get voz() { return localStorage.getItem("panel_voz") || ""; },
-    set voz(v) { if (v) localStorage.setItem("panel_voz", v); else localStorage.removeItem("panel_voz"); },
   };
 
   const BOTON = document.body.dataset.boton || "el orbe"; // cómo llama cada pantalla al botón para hablarle
@@ -233,13 +229,13 @@
   function marcarCaida() {
     casaCaida = true;
     setEspacios(espacios.map((e) => ({ ...e, dispositivos: e.dispositivos.map((d) => ({ ...d, estado: "unavailable" })) })));
-    if (!busy && !listening && !synth?.speaking) reposo();
+    if (!busy && !listening && !voz.hablando()) reposo();
   }
   function casaResponde(list) {
     const volvio = casaCaida;
     casaCaida = false;
     setEspacios(list);
-    if (volvio && !busy && !listening && !synth?.speaking) reposo();
+    if (volvio && !busy && !listening && !voz.hablando()) reposo();
   }
   function setEspacios(list) {
     espacios = Array.isArray(list) ? list : [];
@@ -650,7 +646,7 @@
     beep();
     clearInterval(alarmTimer);
     alarmTimer = setInterval(beep, 1500);
-    speak(frase);
+    speak(frase, null, { sinVigia: true }); // a una alarma no se le interrumpe hablando: se apaga con su botón
     clearTimeout(alarmOff);
     alarmOff = setTimeout(stopAlarm, 90_000); // se calla solo a los 90 s si nadie lo apaga
   }
@@ -762,106 +758,25 @@
   }
 
   // ---------- Voz de respuesta ----------
-  const synth = window.speechSynthesis;
-  let voices = [];
-  // Android entrega el idioma de cada voz como «es_US»; el resto de navegadores, «es-US»
-  const idiomaDe = (v) => String(v?.lang || "").replace(/_/g, "-");
-  const vozId = (v) => v.voiceURI || v.name;
-  const enEspanol = () => voices.filter((v) => /^es(-|$)/i.test(idiomaDe(v)));
-  const esLatina = (v) => !/^es(-ES)?$/i.test(idiomaDe(v));
-  const loadVoices = () => { voices = synth ? synth.getVoices() : []; pintarVoces(); };
-  // Primero la calidad y después el acento: una voz mejorada gana aunque no sea latina; entre voces de la
-  // misma calidad, Colombia, luego el resto de Latinoamérica y al final España.
-  const ORDEN_VOZ = [/^es-CO/i, /^es-MX/i, /^es-US/i, /^es-419/i, /^es-(?!ES)/i, /^es/i];
-  const esMejorada = (v) => /natural|neural|premium|enhanced|mejorad|siri/i.test(v.name || "");
-  const puestoDeAcento = (v) => { const i = ORDEN_VOZ.findIndex((p) => p.test(idiomaDe(v))); return i < 0 ? ORDEN_VOZ.length : i; };
-  function pickVoice(elegida = store.voz) {
-    if (!voices.length) voices = synth ? synth.getVoices() : [];
-    const es = enEspanol();
-    const fija = elegida && es.find((v) => vozId(v) === elegida);
-    if (fija) return fija;
-    return [...es].sort((a, b) => esMejorada(b) - esMejorada(a) || puestoDeAcento(a) - puestoDeAcento(b))[0] || null;
-  }
-  const regiones = (() => { try { return new Intl.DisplayNames(["es"], { type: "region" }); } catch { return null; } })();
-  function nombreDeVoz(v) {
-    const zona = idiomaDe(v).split("-")[1] || "";
-    let region = "";
-    try { region = zona ? regiones?.of(zona.toUpperCase()) || zona : ""; } catch { region = zona; }
-    return (region ? `Español de ${region}` : "Español") + (v.name && !/^(es|spanish|español)\b/i.test(v.name) ? ` · ${v.name}` : "");
-  }
-  // La lista de voces de Ajustes: las que este aparato tiene en español, las latinas primero
-  function pintarVoces() {
-    const sel = $("setVoz");
-    if (!sel) return;
-    const es = enEspanol().sort((a, b) => esMejorada(b) - esMejorada(a) || puestoDeAcento(a) - puestoDeAcento(b));
-    sel.innerHTML = "";
-    const auto = document.createElement("option");
-    auto.value = ""; auto.textContent = "Automática (la mejor de este aparato, latina si la hay)";
-    sel.appendChild(auto);
-    for (const v of es) { const o = document.createElement("option"); o.value = vozId(v); o.textContent = nombreDeVoz(v); sel.appendChild(o); }
-    sel.value = es.some((v) => vozId(v) === store.voz) ? store.voz : "";
-    const aviso = !synth ? "Este navegador no puede hablar."
-      : !es.length ? "Este aparato no deja escoger la voz desde aquí. Jarvis le pide la voz latina; si suena de España, instala «Español (Estados Unidos)» en los ajustes del aparato (en Android, en Salida de texto a voz)."
-      : !es.some(esLatina) ? "Este aparato solo tiene voz en español de España. Para una latina, instala «Español (Estados Unidos)» en los ajustes del aparato (en Android, en Salida de texto a voz)."
-      : "";
-    if ($("vozMsg")) $("vozMsg").textContent = aviso;
-  }
-  if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
-  const cleanForSpeech = (t) => t.replace(/https?:\/\/\S+/g, "un enlace").replace(/[*_#`>~]/g, "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").replace(/\s+/g, " ").trim();
-  // Parte un texto en frases para decirlas una por una. Un punto dentro de una cifra («3.950») o tras una
-  // abreviatura («Sr. Pérez», «p. m.») no corta: partir ahí suena a que la frase arranca dos veces.
-  function enFrases(t) {
-    const frases = [];
-    const corte = /[.!?…]+\s+/g;
-    let inicio = 0, m;
-    while ((m = corte.exec(t))) {
-      const previa = t.slice(inicio, m.index);
-      if (m[0].trim() === "." && /(^|\s)\S{1,2}$/.test(previa)) continue;
-      if (!/[A-ZÁÉÍÓÚÑ¿¡"«\d]/.test(t[corte.lastIndex] || "")) continue;
-      frases.push(t.slice(inicio, corte.lastIndex)); inicio = corte.lastIndex;
-    }
-    if (inicio < t.length) frases.push(t.slice(inicio));
-    return frases.map((f) => f.trim()).filter(Boolean);
-  }
-  let vozDePrueba = null, velocidadDePrueba = null; // lo elegido en Ajustes mientras se prueba, antes de guardar
-  // Cada respuesta lleva su número. Si la interrumpen o llega otra, lo que quedaba de la anterior no sigue
-  // hablando. `alCortar` es lo que la respuesta en curso necesita cerrar si la cortan.
-  let turnoVoz = 0, alCortar = null;
-  function callar({ avisar: avisarCorte = true } = {}) {
-    turnoVoz++;
-    try { if (synth && (synth.speaking || synth.pending)) synth.cancel(); } catch {}
-    const f = alCortar; alCortar = null;
-    if (f && avisarCorte) f();
-  }
+  // La voz vive en /centro/voz.js: usa la voz natural del servidor cuando está conectada y, si no, la del
+  // aparato; dibuja la sección «Identidad de voz Jarvis» de Ajustes y vigila si alguien le habla encima.
+  const contextoDeAudio = () => { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; } catch { return null; } };
+  const voz = window.JarvisVoz.crear({
+    clave: () => store.key,
+    contexto: contextoDeAudio,
+    estado: setState,
+    reposo: () => reposo(),
+    nivel: (n) => avisar("voz", { nivel: n }), // volumen real de la voz, para que el núcleo lata con ella
+    demo: DEMO,
+    microfono: () => mediaStream,
+    pedirMicrofono: () => abrirMicrofono(),
+    grabar: () => nuevaGrabacion(),
+    alInterrumpir: (grabacion) => { if (!busy && !listening) startListening({ grabacion }); else grabacion?.descartar(); },
+    puedeEscuchar: () => canRecord && serverVoice && !DEMO,
+  });
   // `after(cortada)`: se llama una sola vez, al terminar de hablar o, con `cortada = true`, si otra voz la reemplaza
-  function speak(text, after) {
-    callar();
-    const turno = turnoVoz;
-    let cerrado = false;
-    const done = () => { if (cerrado || turno !== turnoVoz) return; cerrado = true; alCortar = null; reposo(); if (after) after(false); };
-    alCortar = () => { if (cerrado) return; cerrado = true; if (after) after(true); };
-    if (!synth || !text) { done(); return; }
-    const parts = enFrases(cleanForSpeech(text));
-    if (!parts.length) { done(); return; }
-    const voice = pickVoice(vozDePrueba ?? store.voz);
-    let idx = 0;
-    setState("speaking", "Hablando…");
-    const next = () => {
-      if (turno !== turnoVoz) return;
-      if (idx >= parts.length) { done(); return; }
-      const u = new SpeechSynthesisUtterance(parts[idx++]);
-      if (voice) u.voice = voice;
-      // Sin lista de voces se pide español latino: con «es-CO», que casi ningún aparato trae, suele salir el de España
-      u.lang = (voice && idiomaDe(voice)) || "es-US"; u.rate = velocidadDePrueba ?? store.rate; u.pitch = 0.95;
-      // Algunos aparatos avisan dos veces el final de una frase (fin y error): solo cuenta el primero
-      let avanzo = false;
-      const sigue = () => { if (avanzo) return; avanzo = true; next(); };
-      u.onend = sigue; u.onerror = sigue;
-      synth.speak(u);
-    };
-    // Tras cancelar, algunos Android se comen el arranque de la frase siguiente: se les da un respiro
-    if (synth.speaking || synth.pending) setTimeout(next, 120); else next();
-  }
+  const speak = (text, after, extra) => voz.hablar(text, after, extra);
+  const callar = (opciones) => voz.callar(opciones);
 
   // ---------- Micrófono: grabar + Whisper en el servidor ----------
   let listening = false, mediaStream = null, recorder = null, chunks = [], vadTimer = null, discardRecording = false, pausedForListening = false;
@@ -878,28 +793,45 @@
     if (player.isPlaying()) { player.pause(); pausedForListening = true; }
     wakePause();
     try {
-      if (!mediaStream) mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      await abrirMicrofono();
     } catch {
+      opts.grabacion?.descartar();
       setState("error", "Sin permiso de micrófono"); wakeResume(); return;
     }
-    const mime = pickMime();
-    recorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
-    chunks = []; discardRecording = false;
-    recorder.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+    // Si interrumpieron a Jarvis hablándole, la grabación ya venía corriendo desde el primer sonido: se sigue con ella
+    const previa = opts.grabacion?.recorder.state === "recording" ? opts.grabacion : null;
+    const g = previa || nuevaGrabacion();
+    if (!g) { setState("error", "Este navegador no deja usar el micrófono"); wakeResume(); return; }
+    recorder = g.recorder; chunks = g.chunks; discardRecording = false;
     recorder.onstop = onRecordingStop;
-    recorder.start(250);
     listening = true;
     $("btnMic").setAttribute("aria-pressed", "true");
     setState("listening", followUp ? "Te sigo escuchando…" : "Te escucho…");
-    startVad();
+    startVad(Boolean(previa));
   }
-  function startVad() {
+  async function abrirMicrofono() {
+    if (!mediaStream) mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    return mediaStream;
+  }
+  // Empieza a grabar el micrófono. Devuelve la grabadora, lo grabado y cómo descartarlo.
+  function nuevaGrabacion() {
+    if (!mediaStream || !canRecord) return null;
+    try {
+      const mime = pickMime();
+      const r = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+      const partes = [];
+      r.ondataavailable = (e) => { if (e.data?.size) partes.push(e.data); };
+      r.start(250);
+      return { recorder: r, chunks: partes, descartar() { r.onstop = null; try { if (r.state !== "inactive") r.stop(); } catch {} } };
+    } catch { return null; }
+  }
+  // yaHabla: quien interrumpió ya estaba hablando, así que no se espera a oír el comienzo
+  function startVad(yaHabla = false) {
     const started = Date.now();
-    let heardVoice = false, lastVoice = Date.now(), voiceMs = 0, floor = 0.02, smooth = 0;
+    let heardVoice = yaHabla, lastVoice = Date.now(), voiceMs = 0, floor = 0.02, smooth = 0;
     let analyser = null, data = null;
     try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      audioCtx.resume?.();
+      contextoDeAudio().resume?.();
       const src = audioCtx.createMediaStreamSource(mediaStream);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 2048;
@@ -1067,16 +999,15 @@
   let unlocked = false;
   function unlockAudio() {
     if (unlocked) return; unlocked = true;
-    try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch {}
-    try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth?.speak(u); } catch {}
+    voz.desbloquear();
   }
   document.addEventListener("pointerdown", unlockAudio, { once: true });
 
   // ---------- Ajustes ----------
   $("btnSettings").addEventListener("click", () => {
     $("setKey").value = store.key; $("setWake").checked = store.wakeOn; $("setConv").checked = store.convOn; $("setVoice").checked = store.voiceOn;
-    $("setRate").value = store.rate; $("rateLabel").textContent = store.rate.toFixed(2);
-    pintarVoces();
+    voz.pintarResumen();
+    voz.cargar();
     api("/api/health").then((h) => {
       $("photoRow").hidden = h.rol !== "admin" || !espacios.length;
       $("photoRoom").innerHTML = "";
@@ -1085,17 +1016,11 @@
     }).catch(() => { $("healthInfo").textContent = ""; });
     dlg.showModal();
   });
-  $("setRate").addEventListener("input", (e) => ($("rateLabel").textContent = Number(e.target.value).toFixed(2)));
-  // Probar la voz elegida sin guardarla todavía
-  $("btnProbarVoz")?.addEventListener("click", () => {
-    if (busy || !synth) return;
-    vozDePrueba = $("setVoz")?.value || ""; velocidadDePrueba = Number($("setRate").value) || 1;
-    // La frase no lleva el nombre del asistente para que no se despierte a sí mismo
-    speak("Hola. Así sueno con esta voz. Dime si te gusta o prueba con otra.", () => { vozDePrueba = null; velocidadDePrueba = null; });
-  });
+  // «Identidad de voz Jarvis»: muestras, voces, velocidad y demás, en su propia ventana
+  $("btnVozIdentidad").addEventListener("click", () => voz.abrir());
   $("btnSaveSettings").addEventListener("click", () => {
-    store.key = $("setKey").value.trim(); store.wakeOn = $("setWake").checked; store.convOn = $("setConv").checked; store.voiceOn = $("setVoice").checked; store.rate = Number($("setRate").value);
-    if ($("setVoz")) store.voz = $("setVoz").value;
+    store.key = $("setKey").value.trim(); store.wakeOn = $("setWake").checked; store.convOn = $("setConv").checked; store.voiceOn = $("setVoice").checked;
+    voz.cargar(); // la clave pudo cambiar
     if (!store.wakeOn && wakeActive) location.reload();
     refresh();
   });
@@ -1142,6 +1067,7 @@
     SWITCHABLE, isOn, sinDato, act, toggle, showRoom, send, fotoDe, refresh,
     sondear: pollCasa, // vuelve a preguntar cómo está la casa
     hablar() { unlockAudio(); listening ? stopRecording() : startListening(); },
+    voz, // la identidad de voz: hablar, callar y abrir su sección de Ajustes
   };
 
   if (!store.key && !DEMO) dlg.showModal();

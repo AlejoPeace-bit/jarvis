@@ -109,7 +109,8 @@
       // Respondiendo: barras que laten mientras habla
       if (peso.respondiendo > 0.01) {
         x.globalAlpha = peso.respondiendo;
-        const largo = (i) => 0.262 + 0.06 * onda(i, t * 0.9), ancho = Math.max(1.5, S * 0.012);
+        // Con la voz natural llega su volumen real y las barras laten con ella; sin ese dato, laten solas
+        const largo = (i) => 0.262 + (0.06 + 0.07 * Math.min(1, voz)) * onda(i, t * 0.9), ancho = Math.max(1.5, S * 0.012);
         rayas(60, 0, 0.25, largo, ancho, c(1), (i) => i % 2);
         rayas(60, 0, 0.25, largo, ancho, a(1), (i) => !(i % 2));
       }
